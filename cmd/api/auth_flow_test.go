@@ -68,13 +68,17 @@ func TestTouristAndOperatorSignupFlow(t *testing.T) {
 	require.JSONEq(t, `{"status":"ready"}`, ready.Body.String())
 
 	tourist := postJSON(t, handler, "/v1/auth/tourists", map[string]string{
-		"first_name": "Amelie", "last_name": "Laurent", "email": "amelie@example.com", "password": "password1",
+		"first_name": "Amelie", "last_name": "Laurent", "email": "amelie@example.com",
 	}, "")
 	require.Equal(t, http.StatusCreated, tourist.Code)
 	require.NotContains(t, tourist.Body.String(), "token")
-	verify := postJSON(t, handler, "/v1/auth/verify-email", map[string]string{"token": box.TokenFor("amelie@example.com")}, "")
-	require.Equal(t, http.StatusOK, verify.Code)
-	login := postJSON(t, handler, "/v1/auth/login", map[string]string{"email": "amelie@example.com", "password": "password1"}, "")
+	require.Empty(t, box.TokenFor("amelie@example.com"))
+	codeSent := postJSON(t, handler, "/v1/auth/login-code", map[string]string{"email": "amelie@example.com"}, "")
+	require.Equal(t, http.StatusOK, codeSent.Code)
+	require.NotContains(t, codeSent.Body.String(), box.CodeFor("amelie@example.com"))
+	login := postJSON(t, handler, "/v1/auth/login-code/verify", map[string]string{
+		"email": "amelie@example.com", "code": box.CodeFor("amelie@example.com"),
+	}, "")
 	require.Equal(t, http.StatusOK, login.Code)
 	touristToken := jsonField(t, login.Body.Bytes(), "token")
 
