@@ -431,6 +431,18 @@ definitions:
         example: safari-float
         type: string
     type: object
+  internal_company.SendWalletRequest:
+    properties:
+      amount:
+        example: "10000"
+        type: string
+      username:
+        example: jim-ntare-ugx
+        type: string
+    required:
+    - amount
+    - username
+    type: object
   internal_company.StatementLine:
     properties:
       amount:
@@ -2937,6 +2949,51 @@ paths:
       summary: Move money between wallets
       tags:
       - wallets
+  /v1/wallets/send:
+    post:
+      consumes:
+      - application/json
+      description: Moves UGX from the signed-in tour operator, guide, or driver to
+        another wallet username.
+      parameters:
+      - description: Payment
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_company.SendWalletRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_company.Recorded'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/virungapay-be_internal_middleware.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/virungapay-be_internal_middleware.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/virungapay-be_internal_middleware.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/virungapay-be_internal_middleware.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/virungapay-be_internal_middleware.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Send to a wallet
+      tags:
+      - payments
   /v1/wallets/topup:
     post:
       consumes:

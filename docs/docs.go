@@ -3078,6 +3078,75 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/wallets/send": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Moves UGX from the signed-in tour operator, guide, or driver to another wallet username.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "payments"
+                ],
+                "summary": "Send to a wallet",
+                "parameters": [
+                    {
+                        "description": "Payment",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_company.SendWalletRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_company.Recorded"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/virungapay-be_internal_middleware.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/virungapay-be_internal_middleware.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/virungapay-be_internal_middleware.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/virungapay-be_internal_middleware.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/virungapay-be_internal_middleware.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/wallets/topup": {
             "post": {
                 "security": [
@@ -3985,6 +4054,23 @@ const docTemplate = `{
                 "username": {
                     "type": "string",
                     "example": "safari-float"
+                }
+            }
+        },
+        "internal_company.SendWalletRequest": {
+            "type": "object",
+            "required": [
+                "amount",
+                "username"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "10000"
+                },
+                "username": {
+                    "type": "string",
+                    "example": "jim-ntare-ugx"
                 }
             }
         },
