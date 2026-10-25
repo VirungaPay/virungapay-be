@@ -350,6 +350,7 @@ ON CONFLICT (pair, quote_on) DO UPDATE SET
 }
 
 var errNotFound = errors.New("not found")
+var errInsufficient = errors.New("insufficient balance")
 
 func (r *Repository) PlatformWallet(ctx context.Context, db *gorm.DB, kind, currency string) (Wallet, error) {
 	var row walletRow
@@ -464,10 +465,17 @@ WHERE id = ? AND balance + ?::numeric >= 0
 	if result.Error != nil {
 		return result.Error
 	}
-	if result.RowsAffected == 0 {
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	var count int64
+	if err := db.WithContext(ctx).Table("wallets").Where("id = ?", walletID).Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
 		return errNotFound
 	}
-	return nil
+	return errInsufficient
 }
 
 type movementRow struct {

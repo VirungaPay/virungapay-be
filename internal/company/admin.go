@@ -11,7 +11,6 @@ import (
 	"gorm.io/gorm"
 
 	"virungapay-be/internal/auth"
-	"virungapay-be/internal/mail"
 	"virungapay-be/internal/middleware"
 	"virungapay-be/internal/weborigin"
 )
@@ -65,13 +64,8 @@ func (s *Service) AddBureau(ctx context.Context, role string, name, country, own
 		return Business{}, middleware.Internal("internal_error", "internal server error")
 	}
 	link := weborigin.From(ctx, s.public) + "/invites/accept?token=" + raw
-	if err := s.mail.Send(ctx, mail.Message{
-		ToEmail: user.Email, ToName: user.FullName(),
-		Subject: "Your forex bureau on VirungaPay",
-		Text:    "Set a password to open " + name + ": " + link,
-		HTML:    "<p>Set a password to open " + name + ": <a href=\"" + link + "\">" + link + "</a></p>",
-	}); err != nil {
-		return Business{}, middleware.Unavailable("mail_unavailable", "email could not be sent")
+	if err := s.sendInvite(ctx, user, link, "Your forex bureau on VirungaPay", "Forex bureau", "Set a password to open "+name+" on VirungaPay."); err != nil {
+		return Business{}, err
 	}
 	return Business{
 		ID: org.ID, Name: org.Name, Country: org.Country, Status: "pending",

@@ -432,9 +432,29 @@ type posting struct {
 	currency  string
 }
 
+func movementError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var app *middleware.AppError
+	if errors.As(err, &app) {
+		return app
+	}
+	if errors.Is(err, errInsufficient) {
+		return middleware.Unprocessable("insufficient_balance", "This wallet does not have enough for that amount.")
+	}
+	if errors.Is(err, errNotFound) {
+		return middleware.Unprocessable("not_ready", "A wallet needed for this payment is not set up yet.")
+	}
+	return middleware.Internal("internal_error", "Something went wrong. Try again.")
+}
+
 func (s *Service) post(ctx context.Context, kind, currency string, gross *big.Rat, apply func(tx *gorm.DB, fee, net *big.Rat) error) error {
 	err := s.tx(ctx, func(tx *gorm.DB) error {
 		schedule, err := s.store.FeeSchedule(ctx, tx, kind, currency)
+		if errors.Is(err, errNotFound) {
+			return middleware.Unprocessable("fee_not_set", "No fee has been set for this payment.")
+		}
 		if err != nil {
 			return err
 		}
@@ -448,17 +468,7 @@ func (s *Service) post(ctx context.Context, kind, currency string, gross *big.Ra
 		net := new(big.Rat).Sub(gross, fee)
 		return apply(tx, fee, net)
 	})
-	if err == nil {
-		return nil
-	}
-	var app *middleware.AppError
-	if errors.As(err, &app) {
-		return app
-	}
-	if errors.Is(err, errNotFound) {
-		return middleware.Unprocessable("insufficient_balance", "the wallet does not have enough")
-	}
-	return middleware.Internal("internal_error", "internal server error")
+	return movementError(err)
 }
 
 func (s *Service) apply(ctx context.Context, tx *gorm.DB, kind, currency string, at time.Time, gross, fee, net *big.Rat, detail txnDetail, rows []posting) error {
@@ -469,6 +479,12 @@ func (s *Service) apply(ctx context.Context, tx *gorm.DB, kind, currency string,
 		}
 		delta := row.delta.FloatString(2)
 		if err := s.store.AdjustBalance(ctx, tx, row.wallet, delta, at); err != nil {
+			if errors.Is(err, errInsufficient) {
+				return middleware.Unprocessable("insufficient_balance", "This wallet does not have enough for that amount.")
+			}
+			if errors.Is(err, errNotFound) {
+				return middleware.NotFound("wallet_not_found", "That wallet was not found.")
+			}
 			return err
 		}
 		amount := delta
@@ -582,10 +598,7 @@ func (s *Service) MoveWallets(ctx context.Context, userID, role, fromID, toID, a
 		if errors.As(err, &app) {
 			return Company{}, app
 		}
-		if errors.Is(err, errNotFound) {
-			return Company{}, middleware.Unprocessable("insufficient_balance", "the wallet does not have enough")
-		}
-		return Company{}, middleware.Internal("internal_error", "internal server error")
+		return Company{}, movementError(err)
 	}
 	return s.withWallets(ctx, company)
 }
@@ -802,6 +815,87 @@ func (s *Service) ApprovedBureaus(ctx context.Context, role string) (BusinessLis
 		}
 	}
 	return BusinessList{Businesses: approved}, nil
+}
+
+// SendToWallet moves UGX from the caller's wallet to another wallet username.
+func (s *Service) SendToWallet(ctx context.Context, userID, role, username, amount string) error {
+	switch role {
+	case auth.RoleOperatorOwner, auth.RoleGuide, auth.RoleDriver:
+	default:
+		return middleware.Forbidden("forbidden", "only a tour operator, guide, or driver can send to a wallet")
+	}
+	currency, ok := TouristLocalCurrency("")
+	if !ok {
+		return middleware.Internal("internal_error", "internal server error")
+	}
+	username = normalizeUsername(username)
+	if username == "" {
+		return middleware.Invalid("invalid_request", "enter a wallet username")
+	}
+	gross, err := positiveMoney(amount)
+	if err != nil {
+		return middleware.Invalid("invalid_request", "enter the amount to send")
+	}
+	dest, owner, err := s.store.FindByUsername(ctx, username)
+	if errors.Is(err, errNotFound) || (err == nil && (dest.Kind == "ova" || strings.HasPrefix(dest.Kind, "fee_"))) {
+		return middleware.NotFound("wallet_not_found", "no wallet uses that username")
+	}
+	if err != nil {
+		return middleware.Internal("internal_error", "internal server error")
+	}
+	if dest.Currency != currency {
+		return middleware.Unprocessable("unsupported_currency", "send to a "+currency+" wallet")
+	}
+	if owner == "" {
+		owner = dest.Name
+	}
+	if owner == "" {
+		owner = username
+	}
+	return s.postLoose(ctx, "p2p", currency, gross, func(tx *gorm.DB, fee, net *big.Rat) error {
+		var source Wallet
+		var fromName, organisationID string
+		if role == auth.RoleOperatorOwner {
+			member, err := s.store.Member(ctx, tx, userID)
+			if errors.Is(err, errNotFound) {
+				return middleware.NotFound("company_not_found", "create a company first")
+			}
+			if err != nil {
+				return err
+			}
+			source, err = s.approvedWallet(ctx, tx, member.OrganisationID, currency, "operator")
+			if err != nil {
+				return err
+			}
+			organisationID = member.OrganisationID
+			if company, err := s.store.Company(ctx, member.OrganisationID); err == nil {
+				fromName = company.Name
+			}
+		} else {
+			source, err = s.personalWallet(ctx, tx, userID, currency)
+			if err != nil {
+				return err
+			}
+			fromName = "Personal wallet"
+		}
+		if source.ID == dest.ID {
+			return middleware.Invalid("invalid_request", "choose another wallet")
+		}
+		rows := []posting{
+			{wallet: source.ID, delta: new(big.Rat).Neg(gross), direction: "out"},
+			{wallet: dest.ID, delta: net, direction: "in"},
+		}
+		if fee.Sign() > 0 {
+			fees, err := s.store.PlatformWallet(ctx, tx, "fee_transaction", currency)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, posting{wallet: fees.ID, delta: fee, direction: "in"})
+		}
+		return s.apply(ctx, tx, "send", currency, s.now(), gross, fee, net, txnDetail{
+			OrganisationID: organisationID, FromName: fromName, ToName: owner,
+		}, rows)
+	})
 }
 
 // WithdrawOwn moves money from the caller's wallet to an approved forex bureau.

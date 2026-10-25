@@ -227,17 +227,7 @@ func (s *Service) postLoose(ctx context.Context, kind, currency string, gross *b
 		net := new(big.Rat).Sub(gross, fee)
 		return apply(tx, fee, net)
 	})
-	if err == nil {
-		return nil
-	}
-	var app *middleware.AppError
-	if errors.As(err, &app) {
-		return app
-	}
-	if errors.Is(err, errNotFound) {
-		return middleware.Unprocessable("insufficient_balance", "the wallet does not have enough")
-	}
-	return middleware.Internal("internal_error", "internal server error")
+	return movementError(err)
 }
 
 func ugandaNetwork(network string) (string, bool) {

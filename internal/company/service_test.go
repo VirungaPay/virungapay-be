@@ -56,6 +56,10 @@ func TestInviteSendsMailAndTouristCannotInvite(t *testing.T) {
 	require.NotContains(t, invited.Email, "token")
 	require.Len(t, box.Messages, 1)
 	require.NotEmpty(t, box.TokenFor("peter@example.com"))
+	require.Contains(t, box.Messages[0].HTML, "Accept invite")
+	require.Contains(t, box.Messages[0].HTML, "http://app.test/invites/accept?token=")
+	require.Contains(t, box.Messages[0].HTML, "East Africa · VirungaPay")
+	require.Contains(t, box.Messages[0].Text, "http://app.test/invites/accept?token=")
 	wallet, ok := store.personal["crew-1/UGX"]
 	require.True(t, ok)
 	require.Equal(t, "personal", wallet.Kind)
@@ -317,16 +321,20 @@ func (m *memCompany) AdjustBalance(_ context.Context, _ *gorm.DB, walletID, delt
 	if !ok {
 		return errNotFound
 	}
+	found := false
+	short := false
 	update := func(wallet *Wallet) bool {
 		if wallet.ID != walletID {
 			return false
 		}
+		found = true
 		current, _ := new(big.Rat).SetString(wallet.Balance)
 		if current == nil {
 			current = new(big.Rat)
 		}
 		next := new(big.Rat).Add(current, change)
 		if next.Sign() < 0 {
+			short = true
 			return false
 		}
 		wallet.Balance = next.FloatString(2)
@@ -352,7 +360,13 @@ func (m *memCompany) AdjustBalance(_ context.Context, _ *gorm.DB, walletID, delt
 			return nil
 		}
 	}
-	return errNotFound
+	if short {
+		return errInsufficient
+	}
+	if !found {
+		return errNotFound
+	}
+	return nil
 }
 
 func (m *memCompany) PlatformWalletByID(_ context.Context, walletID string) (Wallet, error) {

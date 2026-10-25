@@ -28,6 +28,7 @@ func (h *Controller) Mount(r *gin.Engine, authenticate gin.HandlerFunc) {
 	authed.GET("/bureaus", h.ApprovedBureaus)
 	authed.POST("/withdrawals", h.WithdrawOwn)
 	authed.POST("/wallets/moves", h.MoveWallets)
+	authed.POST("/wallets/send", h.SendWallet)
 	authed.POST("/wallets/topup", h.TopUp)
 	authed.POST("/mobile-money", h.MobileMoney)
 	authed.POST("/tips", h.SendTip)

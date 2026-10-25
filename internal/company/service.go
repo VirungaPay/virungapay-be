@@ -211,14 +211,8 @@ func (s *Service) Invite(ctx context.Context, userID, role string, in InviteInpu
 		return InviteResponse{}, middleware.Internal("internal_error", "internal server error")
 	}
 	link := weborigin.From(ctx, s.public) + "/invites/accept?token=" + raw
-	if err := s.mail.Send(ctx, mail.Message{
-		ToEmail: user.Email,
-		ToName:  user.FullName(),
-		Subject: "You are invited to VirungaPay",
-		Text:    "Accept your invite: " + link,
-		HTML:    "<p>Accept your invite: <a href=\"" + link + "\">" + link + "</a></p>",
-	}); err != nil {
-		return InviteResponse{}, middleware.Unavailable("mail_unavailable", "email could not be sent")
+	if err := s.sendInvite(ctx, user, link, "You are invited to VirungaPay", "Invitation", "You are invited to VirungaPay. Accept the invite and choose a password, then sign in on the phone app."); err != nil {
+		return InviteResponse{}, err
 	}
 	return InviteResponse{UserID: user.ID, Email: user.Email, Role: user.Role, Status: auth.StatusInvited}, nil
 }
@@ -283,6 +277,34 @@ func (s *Service) LookupWallet(ctx context.Context, role, username string) (Wall
 		name = wallet.Name
 	}
 	return WalletLookup{Username: wallet.Username, Name: name, Currency: wallet.Currency, Kind: wallet.Kind}, nil
+}
+
+func (s *Service) sendInvite(ctx context.Context, user auth.User, link, subject, eyebrow, body string) error {
+	first := strings.TrimSpace(user.FirstName)
+	if first == "" {
+		first = "there"
+	}
+	html, err := mail.RenderStandard(mail.Standard{
+		Eyebrow:     eyebrow,
+		Heading:     "Hello, " + first + ".",
+		Body:        body,
+		ButtonLabel: "Accept invite",
+		ButtonURL:   link,
+		Footnote:    "This invite is for " + user.FullName() + ". If you were not expecting it, you can ignore this email.",
+	})
+	if err != nil {
+		return middleware.Internal("internal_error", "internal server error")
+	}
+	if err := s.mail.Send(ctx, mail.Message{
+		ToEmail: user.Email,
+		ToName:  user.FullName(),
+		Subject: subject,
+		Text:    body + "\n\n" + link,
+		HTML:    html,
+	}); err != nil {
+		return middleware.Unavailable("mail_unavailable", "email could not be sent")
+	}
+	return nil
 }
 
 func (s *Service) openCrewWallet(ctx context.Context, userID, name string) error {

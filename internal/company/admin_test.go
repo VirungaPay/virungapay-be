@@ -107,5 +107,7 @@ func TestStaffCanAddAForexBureau(t *testing.T) {
 	require.Equal(t, "amina@example.com", created.OwnerEmail)
 	require.Equal(t, "forex_bureau", store.orgs[created.ID].Type)
 	require.Contains(t, box.Messages[0].Text, "/invites/accept?token=")
+	require.Contains(t, box.Messages[0].HTML, "Accept invite")
+	require.Contains(t, box.Messages[0].HTML, "East Africa · VirungaPay")
 	require.Equal(t, "amina@example.com", box.Messages[0].ToEmail)
 }

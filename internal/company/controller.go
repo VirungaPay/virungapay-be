@@ -997,6 +997,35 @@ func (h *Controller) MobileMoney(c *gin.Context) {
 	c.JSON(http.StatusOK, Recorded{Status: "recorded"})
 }
 
+// SendWallet godoc
+//
+//	@Summary		Send to a wallet
+//	@Description	Moves UGX from the signed-in tour operator, guide, or driver to another wallet username.
+//	@Tags			payments
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		SendWalletRequest	true	"Payment"
+//	@Success		200		{object}	Recorded
+//	@Failure		400		{object}	middleware.ErrorResponse
+//	@Failure		401		{object}	middleware.ErrorResponse
+//	@Failure		403		{object}	middleware.ErrorResponse
+//	@Failure		404		{object}	middleware.ErrorResponse
+//	@Failure		422		{object}	middleware.ErrorResponse
+//	@Router			/v1/wallets/send [post]
+func (h *Controller) SendWallet(c *gin.Context) {
+	var req SendWalletRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		middleware.WriteError(c, middleware.Invalid("invalid_request", "request body is invalid"))
+		return
+	}
+	if err := h.svc.SendToWallet(c.Request.Context(), middleware.UserID(c), middleware.Role(c), req.Username, req.Amount); err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, Recorded{Status: "recorded"})
+}
+
 // SendTip godoc
 //
 //	@Summary		Send money to a username

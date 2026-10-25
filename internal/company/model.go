@@ -265,6 +265,12 @@ type MobileMoneyRequest struct {
 	Amount  string `json:"amount" binding:"required"`
 }
 
+// SendWalletRequest moves UGX from the signed-in wallet to a username.
+type SendWalletRequest struct {
+	Username string `json:"username" binding:"required" example:"jim-ntare-ugx"`
+	Amount   string `json:"amount" binding:"required" example:"10000"`
+}
+
 // OwnTipRequest sends money from the signed-in tourist to a wallet username.
 // Purpose is tip for a guide or driver, or service for a tour operator.
 type OwnTipRequest struct {
