@@ -20,6 +20,7 @@ import (
 	"virungapay-be/internal/company"
 	appmail "virungapay-be/internal/mail"
 	"virungapay-be/internal/middleware"
+	"virungapay-be/internal/weborigin"
 )
 
 // Tx runs a function inside one database transaction.
@@ -341,7 +342,7 @@ func (s *Service) Send(ctx context.Context, userID, role, id string) (Itinerary,
 	item.InvoiceNumber = invoice
 	item.Status = "sent"
 	item.BusinessName = op.Name
-	payURL := s.public + "/pay/" + raw
+	payURL := weborigin.From(ctx, s.public) + "/pay/" + raw
 	signupURL := s.pwa + "/signup?email=" + url.QueryEscape(item.CustomerEmail)
 	html, err := appmail.RenderItinerary(mailData(item, payURL, signupURL))
 	if err != nil {

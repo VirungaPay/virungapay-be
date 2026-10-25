@@ -12,6 +12,7 @@ import (
 
 	"virungapay-be/internal/auth"
 	"virungapay-be/internal/mail"
+	"virungapay-be/internal/weborigin"
 )
 
 const inviteTTL = 7 * 24 * time.Hour
@@ -209,7 +210,7 @@ func (s *Service) Invite(ctx context.Context, userID, role string, in InviteInpu
 	if err := s.store.SaveInvite(ctx, invite); err != nil {
 		return InviteResponse{}, middleware.Internal("internal_error", "internal server error")
 	}
-	link := s.public + "/invites/accept?token=" + raw
+	link := weborigin.From(ctx, s.public) + "/invites/accept?token=" + raw
 	if err := s.mail.Send(ctx, mail.Message{
 		ToEmail: user.Email,
 		ToName:  user.FullName(),

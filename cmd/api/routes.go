@@ -21,6 +21,7 @@ import (
 	"virungapay-be/internal/mail"
 	"virungapay-be/internal/middleware"
 	"virungapay-be/internal/waitlist"
+	"virungapay-be/internal/weborigin"
 )
 
 // statusResponse is the body of the liveness and readiness probes.
@@ -63,6 +64,7 @@ func newHandler(cfg config.Config, db database.Service, sender mail.Sender) (htt
 	r.Use(middleware.AccessLog())
 	r.Use(middleware.Recovery())
 	r.Use(middleware.CORS(cfg.CORSOrigins))
+	r.Use(weborigin.Middleware(cfg.Mail.PublicURL, cfg.CORSOrigins))
 
 	r.GET("/healthz", healthz)
 	r.GET("/readyz", readyz(db))

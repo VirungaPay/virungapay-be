@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"virungapay-be/internal/mail"
+	"virungapay-be/internal/weborigin"
 )
 
 func TestRegisterTouristSendsVerificationWithoutSession(t *testing.T) {
@@ -51,8 +52,21 @@ func TestRegisterOperatorSendsWelcomeEmail(t *testing.T) {
 	require.Contains(t, box.Messages[0].Text, "Welcome to VirungaPay, Amina Kato")
 	require.Contains(t, box.Messages[0].HTML, "Hello, Amina.")
 	require.Contains(t, box.Messages[0].HTML, "Verify email")
+	require.Contains(t, box.Messages[0].HTML, "http://app.test/verify-email?token=")
 	require.NotEmpty(t, box.TokenFor("amina@example.com"))
 	require.Empty(t, wallets.userIDs)
+}
+
+func TestVerificationLinkUsesTheRequestWebsite(t *testing.T) {
+	store := newMemUsers()
+	box := &mail.Recorder{}
+	svc := NewService(store, nopInvites{}, nopMembers{}, nopWallets{}, box, "secret", "http://localhost:3000")
+	ctx := weborigin.NewContext(context.Background(), "https://dev.virungapay.com")
+
+	_, err := svc.RegisterOperator(ctx, Signup{FirstName: "Jim", LastName: "Ntare", Email: "jim@example.com", Password: "password1"})
+	require.NoError(t, err)
+	require.Contains(t, box.Messages[0].HTML, "https://dev.virungapay.com/verify-email?token=")
+	require.NotContains(t, box.Messages[0].HTML, "localhost")
 }
 
 func TestUnverifiedLoginIsRejected(t *testing.T) {

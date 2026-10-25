@@ -13,6 +13,7 @@ import (
 	"virungapay-be/internal/auth"
 	"virungapay-be/internal/mail"
 	"virungapay-be/internal/middleware"
+	"virungapay-be/internal/weborigin"
 )
 
 const pairUSDUGX = "USD/UGX"
@@ -63,7 +64,7 @@ func (s *Service) AddBureau(ctx context.Context, role string, name, country, own
 	}); err != nil {
 		return Business{}, middleware.Internal("internal_error", "internal server error")
 	}
-	link := s.public + "/invites/accept?token=" + raw
+	link := weborigin.From(ctx, s.public) + "/invites/accept?token=" + raw
 	if err := s.mail.Send(ctx, mail.Message{
 		ToEmail: user.Email, ToName: user.FullName(),
 		Subject: "Your forex bureau on VirungaPay",

@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"virungapay-be/internal/mail"
+	"virungapay-be/internal/weborigin"
 )
 
 const (
@@ -375,7 +376,7 @@ func (s *Service) ForgotPassword(ctx context.Context, email, audience string) er
 	if err := s.users.SaveResetToken(ctx, token); err != nil {
 		return middleware.Internal("internal_error", "internal server error")
 	}
-	link := s.public + "/reset-password?token=" + raw
+	link := weborigin.From(ctx, s.public) + "/reset-password?token=" + raw
 	return s.send(ctx, mail.Message{
 		ToEmail: user.Email,
 		ToName:  user.FullName(),
@@ -569,7 +570,7 @@ func (s *Service) sendVerification(ctx context.Context, user User) error {
 	if err := s.users.SaveEmailToken(ctx, token); err != nil {
 		return middleware.Internal("internal_error", "internal server error")
 	}
-	link := s.public + "/verify-email?token=" + raw
+	link := weborigin.From(ctx, s.public) + "/verify-email?token=" + raw
 	subject := "Verify your VirungaPay email"
 	text := "Verify your email: " + link
 	body := "<p>Verify your email: <a href=\"" + link + "\">" + link + "</a></p>"
