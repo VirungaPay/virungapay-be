@@ -13,13 +13,24 @@ import (
 	ginSwagger "github.com/swaggo/gin-swagger"
 
 	"virungapay-be/docs"
+	"virungapay-be/internal/audit"
 	"virungapay-be/internal/auth"
 	"virungapay-be/internal/company"
 	"virungapay-be/internal/config"
+	"virungapay-be/internal/crypto"
 	"virungapay-be/internal/database"
+	"virungapay-be/internal/experiences"
+	"virungapay-be/internal/fxrate"
+	"virungapay-be/internal/impact"
 	"virungapay-be/internal/itinerary"
+	"virungapay-be/internal/kyc"
 	"virungapay-be/internal/mail"
+	"virungapay-be/internal/media"
 	"virungapay-be/internal/middleware"
+	"virungapay-be/internal/payout"
+	"virungapay-be/internal/sms"
+	"virungapay-be/internal/sumsub"
+	"virungapay-be/internal/tips"
 	"virungapay-be/internal/waitlist"
 	"virungapay-be/internal/weborigin"
 )
@@ -30,20 +41,33 @@ type statusResponse struct {
 }
 
 func newServer(cfg config.Config, db database.Service, sender mail.Sender) (*http.Server, error) {
-	handler, err := newHandler(cfg, db, sender)
+	handler, companies, err := newHandler(cfg, db, sender)
 	if err != nil {
 		return nil, err
 	}
-	return &http.Server{
+	server := &http.Server{
 		Addr:         fmt.Sprintf(":%d", cfg.Port),
 		Handler:      handler,
 		IdleTimeout:  time.Minute,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second,
-	}, nil
+		ReadTimeout:  60 * time.Second, // image uploads to Cloudinary
+		WriteTimeout: 90 * time.Second,
+	}
+	if cfg.FX.CheckEveryHours > 0 {
+		runCtx, cancel := context.WithCancel(context.Background())
+		server.RegisterOnShutdown(cancel)
+		logger := zerolog.Nop()
+		if zerolog.DefaultContextLogger != nil {
+			logger = *zerolog.DefaultContextLogger
+		}
+		go fxrate.Run(runCtx, time.Duration(cfg.FX.CheckEveryHours)*time.Hour, fxrate.NewSource(cfg.FX.RateURL, cfg.FX.RateToken), func(ctx context.Context, pair, rate string) error {
+			_, err := companies.ApplyQuotedRate(ctx, pair, rate)
+			return err
+		}, logger)
+	}
+	return server, nil
 }
 
-func newHandler(cfg config.Config, db database.Service, sender mail.Sender) (http.Handler, error) {
+func newHandler(cfg config.Config, db database.Service, sender mail.Sender) (http.Handler, *company.Service, error) {
 	if !cfg.ExposeDocs() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -51,13 +75,85 @@ func newHandler(cfg config.Config, db database.Service, sender mail.Sender) (htt
 	companies := company.NewRepository(db.DB())
 	authSvc := auth.NewService(users, companies, companies, companies, sender, cfg.JWTSecret, cfg.Mail.PublicURL)
 	if err := authSvc.EnsureStaff(context.Background(), cfg.Staff.Name, cfg.Staff.Email, cfg.Staff.Password); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	companySvc := company.NewService(companies, authSvc, sender, db.WithTx, cfg.Mail.PublicURL)
 	itineraries := itinerary.NewService(itinerary.NewRepository(db.DB()), companySvc, sender, db.WithTx, cfg.Mail.PublicURL, cfg.Mail.PWAURL)
 	authCtrl := auth.NewController(authSvc)
 	companyCtrl := company.NewController(companySvc)
 	itineraryCtrl := itinerary.NewController(itineraries)
+	sumsubCfg := sumsub.Config{
+		AppToken:      cfg.Sumsub.AppToken,
+		SecretKey:     cfg.Sumsub.SecretKey,
+		LevelName:     cfg.Sumsub.LevelName,
+		WebhookSecret: cfg.Sumsub.WebhookSecret,
+		BaseURL:       cfg.Sumsub.BaseURL,
+	}
+	kycCtrl := kyc.NewController(kyc.NewService(users, sumsub.NewClient(sumsubCfg), sumsubCfg), sumsubCfg)
+	piiKey := cfg.Tips.PIIEncryptionKey
+	if strings.TrimSpace(piiKey) == "" {
+		piiKey = "local-dev-pii-key-32-bytes-long!!" // PLACEHOLDER
+	}
+	webhookSecret := cfg.Tips.PayoutWebhookSecret
+	if strings.TrimSpace(webhookSecret) == "" {
+		webhookSecret = "placeholder-payout-webhook-secret"
+	}
+	msisdnCipher, err := crypto.NewMSISDN(piiKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("tips pii key: %w", err)
+	}
+	audits := audit.NewWriter(db.DB())
+	tipsSvc := tips.NewService(
+		tips.NewRepository(db.DB()),
+		companySvc,
+		payout.NewSimulated(cfg.Tips.PayoutDelay, cfg.Tips.PayoutFailEvery, cfg.Tips.PayoutFailAlways),
+		sms.LogOnly{},
+		audits,
+		db.WithTx,
+		msisdnCipher,
+		tips.Config{
+			PIIKey:            piiKey,
+			WebhookSecret:     webhookSecret,
+			DisplayUSDRate:    cfg.Tips.DisplayUSDRate,
+			ResolveRatePerMin: cfg.Tips.ResolveRatePerMin,
+		},
+	)
+	impactSvc := impact.NewService(
+		impact.NewRepository(db.DB()),
+		companySvc,
+		audits,
+		db.WithTx,
+		impact.Config{
+			RoundupMaxMinor:   cfg.Impact.RoundupMaxMinor,
+			DisplayUSDRate:    cfg.Impact.DisplayUSDRate,
+			ShareRatePerMin:   cfg.Impact.ShareRatePerMin,
+			ShareDefaultHours: cfg.Impact.ShareDefaultHours,
+		},
+	)
+	tipsSvc.SetReceiptSink(impactSvc)
+	expFX := experiences.NewSimulatedFX(cfg.Experiences.SimFXRate, "simulated")
+	expSvc := experiences.NewService(
+		experiences.NewRepository(db.DB()),
+		companySvc,
+		expFX,
+		audits,
+		db.WithTx,
+		experiences.Config{
+			FXRiskBearer: cfg.Experiences.FXRiskBearer,
+			SimFXRate:    cfg.Experiences.SimFXRate,
+		},
+	)
+	expSvc.SetReceiptSink(impactSvc)
+	tipsCtrl := tips.NewController(tipsSvc)
+	impactCtrl := impact.NewController(impactSvc)
+	expCtrl := experiences.NewController(expSvc)
+	mediaCfg := media.Config{
+		CloudName: cfg.Cloudinary.CloudName,
+		APIKey:    cfg.Cloudinary.APIKey,
+		APISecret: cfg.Cloudinary.APISecret,
+		Folder:    cfg.Cloudinary.Folder,
+	}
+	mediaCtrl := media.NewController(media.NewService(media.NewClient(mediaCfg), mediaCfg))
 
 	r := gin.New()
 	r.Use(middleware.RequestID())
@@ -65,6 +161,7 @@ func newHandler(cfg config.Config, db database.Service, sender mail.Sender) (htt
 	r.Use(middleware.Recovery())
 	r.Use(middleware.CORS(cfg.CORSOrigins))
 	r.Use(weborigin.Middleware(cfg.Mail.PublicURL, cfg.CORSOrigins))
+	r.MaxMultipartMemory = 8 << 20
 
 	r.GET("/healthz", healthz)
 	r.GET("/readyz", readyz(db))
@@ -76,7 +173,16 @@ func newHandler(cfg config.Config, db database.Service, sender mail.Sender) (htt
 	companyCtrl.Mount(r, middleware.RequireAuth(authCtrl))
 	companyCtrl.MountAdmin(r, middleware.RequireAuth(authCtrl))
 	itineraryCtrl.Mount(r, middleware.RequireAuth(authCtrl))
-	return r, nil
+	kycCtrl.Mount(r, middleware.RequireAuth(authCtrl))
+	tipsCtrl.Mount(r, middleware.RequireAuth(authCtrl))
+	tipsCtrl.MountAdmin(r, middleware.RequireAuth(authCtrl))
+	impactCtrl.Mount(r, middleware.RequireAuth(authCtrl))
+	impactCtrl.MountAdmin(r, middleware.RequireAuth(authCtrl))
+	expCtrl.Mount(r, middleware.RequireAuth(authCtrl))
+	expCtrl.MountAdmin(r, middleware.RequireAuth(authCtrl))
+	mediaCtrl.Mount(r, middleware.RequireAuth(authCtrl))
+	mediaCtrl.MountAdmin(r, middleware.RequireAuth(authCtrl))
+	return r, companySvc, nil
 }
 
 func mountDocs(r *gin.Engine) {

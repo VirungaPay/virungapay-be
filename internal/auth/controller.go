@@ -318,6 +318,33 @@ func (h *Controller) UpdateProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, user)
 }
 
+// UpdateAvatar godoc
+//
+//	@Summary		Set profile picture
+//	@Description	Saves a Cloudinary HTTPS avatar URL, or clears it when empty.
+//	@Tags			auth
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		AvatarRequest	true	"Avatar"
+//	@Success		200		{object}	PublicUser
+//	@Failure		400		{object}	middleware.ErrorResponse
+//	@Failure		401		{object}	middleware.ErrorResponse
+//	@Failure		403		{object}	middleware.ErrorResponse
+//	@Router			/v1/me/avatar [patch]
+func (h *Controller) UpdateAvatar(c *gin.Context) {
+	var req AvatarRequest
+	if !bind(c, &req) {
+		return
+	}
+	user, err := h.svc.UpdateAvatar(c.Request.Context(), middleware.UserID(c), req.AvatarURL)
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, user)
+}
+
 func (h *Controller) me(c *gin.Context) {
 	user, err := h.svc.Me(c.Request.Context(), middleware.UserID(c))
 	if err != nil {

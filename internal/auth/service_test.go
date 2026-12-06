@@ -57,6 +57,31 @@ func TestRegisterOperatorSendsWelcomeEmail(t *testing.T) {
 	require.Empty(t, wallets.userIDs)
 }
 
+func TestRegisterGuideOpensWalletAndRequiresVerify(t *testing.T) {
+	store := newMemUsers()
+	box := &mail.Recorder{}
+	wallets := &memWallets{}
+	svc := NewService(store, nopInvites{}, nopMembers{}, wallets, box, "secret", "http://app.test")
+	ctx := context.Background()
+
+	user, err := svc.RegisterGuide(ctx, Signup{
+		FirstName: "peter", LastName: "guide", Email: "peter@example.com", Password: "password1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, RoleGuide, user.Role)
+	require.Equal(t, []string{user.ID}, wallets.guideIDs)
+	require.Len(t, box.Messages, 1)
+	require.Contains(t, box.Messages[0].Text, "guide account")
+
+	_, err = svc.Login(ctx, Login{Email: "peter@example.com", Password: "password1"}, AudiencePWA)
+	require.Error(t, err)
+
+	require.NoError(t, svc.VerifyEmail(ctx, box.TokenFor("peter@example.com")))
+	session, err := svc.Login(ctx, Login{Email: "peter@example.com", Password: "password1"}, AudiencePWA)
+	require.NoError(t, err)
+	require.Equal(t, RoleGuide, session.User.Role)
+}
+
 func TestVerificationLinkUsesTheRequestWebsite(t *testing.T) {
 	store := newMemUsers()
 	box := &mail.Recorder{}
@@ -150,6 +175,29 @@ func TestTouristAddsPhoneOnProfile(t *testing.T) {
 	_, err = svc.UpdatePhone(ctx, other.ID, "+256700000000")
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, "phone_taken", app.Code)
+}
+
+func TestUpdateAvatarCloudinaryOnly(t *testing.T) {
+	store := newMemUsers()
+	box := &mail.Recorder{}
+	svc := NewService(store, nopInvites{}, nopMembers{}, nopWallets{}, box, "secret", "http://app.test")
+	ctx := context.Background()
+	user, err := svc.RegisterTourist(ctx, Signup{FirstName: "Amelie", LastName: "Laurent", Email: "amelie@example.com", Password: "password1"})
+	require.NoError(t, err)
+
+	_, err = svc.UpdateAvatar(ctx, user.ID, "https://evil.example/x.jpg")
+	require.Error(t, err)
+	var app *middleware.AppError
+	require.ErrorAs(t, err, &app)
+	require.Equal(t, "invalid_avatar", app.Code)
+
+	out, err := svc.UpdateAvatar(ctx, user.ID, "https://res.cloudinary.com/demo/image/upload/v1/me.jpg")
+	require.NoError(t, err)
+	require.Equal(t, "https://res.cloudinary.com/demo/image/upload/v1/me.jpg", out.AvatarURL)
+
+	cleared, err := svc.UpdateAvatar(ctx, user.ID, "")
+	require.NoError(t, err)
+	require.Empty(t, cleared.AvatarURL)
 }
 
 func TestPhoneLoginCodeSignsInOnce(t *testing.T) {
@@ -273,6 +321,27 @@ func (m *memUsers) SetStatus(_ context.Context, id, status string, at time.Time)
 	return nil
 }
 
+func (m *memUsers) SetAvatarURL(_ context.Context, id, avatarURL string, at time.Time) error {
+	u, ok := m.byID[id]
+	if !ok {
+		return errNotFound
+	}
+	u.AvatarURL = avatarURL
+	u.UpdatedAt = at
+	m.byID[id] = u
+	m.byEmail[u.Email] = u
+	return nil
+}
+
+func (m *memUsers) SetKYCStatus(_ context.Context, id, status string, at time.Time) error {
+	user := m.byID[id]
+	user.KYCStatus = status
+	user.UpdatedAt = at
+	m.byID[id] = user
+	m.byEmail[user.Email] = user
+	return nil
+}
+
 func (m *memUsers) SaveEmailToken(_ context.Context, token EmailToken) error {
 	m.emails[token.TokenHash] = token
 	return nil
@@ -357,9 +426,16 @@ func (nopMembers) OrganisationID(context.Context, string) (string, error) { retu
 type nopWallets struct{}
 
 func (nopWallets) OpenTouristWallet(context.Context, string) error { return nil }
+func (nopWallets) OpenGuideWallet(context.Context, string, string) error { return nil }
 
 type memWallets struct {
-	userIDs []string
+	userIDs  []string
+	guideIDs []string
+}
+
+func (m *memWallets) OpenGuideWallet(_ context.Context, userID, _ string) error {
+	m.guideIDs = append(m.guideIDs, userID)
+	return nil
 }
 
 func (m *memWallets) OpenTouristWallet(_ context.Context, userID string) error {

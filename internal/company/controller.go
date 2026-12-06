@@ -48,7 +48,37 @@ func (h *Controller) RegisterOperator(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, auth.RegisterResponse{User: auth.PublicUser{
-		ID: user.ID, Role: user.Role, FirstName: user.FirstName, LastName: user.LastName, Name: user.FullName(), Email: user.Email, Status: user.Status,
+		ID: user.ID, Role: user.Role, FirstName: user.FirstName, LastName: user.LastName, Name: user.FullName(), Email: user.Email, Status: user.Status, KYCStatus: user.KYCStatus,
+	}})
+}
+
+// RegisterGuide godoc
+//
+//	@Summary		Register a guide
+//	@Description	Creates an unverified independent guide, opens a personal UGX wallet, and emails a verification link.
+//	@Tags			companies
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		auth.SignupRequest	true	"Guide"
+//	@Success		201		{object}	auth.RegisterResponse
+//	@Failure		400		{object}	middleware.ErrorResponse
+//	@Failure		409		{object}	middleware.ErrorResponse
+//	@Router			/v1/guides [post]
+func (h *Controller) RegisterGuide(c *gin.Context) {
+	var req auth.SignupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		middleware.WriteError(c, middleware.Invalid("invalid_request", "request body is invalid"))
+		return
+	}
+	user, err := h.svc.RegisterGuide(c.Request.Context(), auth.Signup{
+		FirstName: req.FirstName, LastName: req.LastName, Email: req.Email, Phone: req.Phone, Password: req.Password,
+	})
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, auth.RegisterResponse{User: auth.PublicUser{
+		ID: user.ID, Role: user.Role, FirstName: user.FirstName, LastName: user.LastName, Name: user.FullName(), Email: user.Email, Status: user.Status, KYCStatus: user.KYCStatus,
 	}})
 }
 
@@ -104,7 +134,7 @@ func (h *Controller) Mine(c *gin.Context) {
 // Invite godoc
 //
 //	@Summary		Invite a guide or driver
-//	@Description	Emails an invite. The response does not include the token. Guides and drivers cannot self-register.
+//	@Description	Emails an invite for a guide or driver to join this company. Independent guides can also self-register on /v1/guides.
 //	@Tags			companies
 //	@Accept			json
 //	@Produce		json
@@ -420,7 +450,7 @@ func (h *Controller) RegisterForexBureau(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, auth.RegisterResponse{User: auth.PublicUser{
-		ID: user.ID, Role: user.Role, FirstName: user.FirstName, LastName: user.LastName, Name: user.FullName(), Email: user.Email, Status: user.Status,
+		ID: user.ID, Role: user.Role, FirstName: user.FirstName, LastName: user.LastName, Name: user.FullName(), Email: user.Email, Status: user.Status, KYCStatus: user.KYCStatus,
 	}})
 }
 
@@ -1041,7 +1071,7 @@ func (h *Controller) SendWallet(c *gin.Context) {
 //	@Failure		403		{object}	middleware.ErrorResponse
 //	@Failure		404		{object}	middleware.ErrorResponse
 //	@Failure		422		{object}	middleware.ErrorResponse
-//	@Router			/v1/tips [post]
+//	@Router			/v1/crew-tips [post]
 func (h *Controller) SendTip(c *gin.Context) {
 	var req OwnTipRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

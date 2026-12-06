@@ -2,6 +2,7 @@ package company
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -49,4 +50,27 @@ SET tourist_user_id = ?, updated_at = NOW()
 WHERE status = 'paid' AND tourist_user_id IS NULL
   AND lower(customer_email) = (SELECT lower(email) FROM users WHERE id = ?)
 `, userID, userID).Error
+}
+
+// OpenGuideWallet creates the guide's personal UGX wallet used for tips and experience payables.
+func (r *Repository) OpenGuideWallet(ctx context.Context, userID, displayName string) error {
+	currency, ok := TouristLocalCurrency("")
+	if !ok {
+		return errNotFound
+	}
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		name = "Guide wallet"
+	}
+	_, err := r.PersonalWallet(ctx, r.db, userID, currency)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, errNotFound) {
+		return err
+	}
+	return r.InsertWallet(ctx, r.db, Wallet{
+		ID: uuid.NewString(), Kind: "personal", Name: name,
+		Currency: currency, Balance: "0.00", Default: true, UserID: userID,
+	}, time.Now().UTC())
 }

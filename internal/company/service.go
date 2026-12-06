@@ -24,6 +24,7 @@ type Tx func(ctx context.Context, fn func(tx *gorm.DB) error) error
 type Registrar interface {
 	RegisterOperator(ctx context.Context, in auth.Signup) (auth.User, error)
 	RegisterForexBureau(ctx context.Context, in auth.Signup) (auth.User, error)
+	RegisterGuide(ctx context.Context, in auth.Signup) (auth.User, error)
 	CreateInvitedUser(ctx context.Context, name, email, phone, role string) (auth.User, string, string, error)
 }
 
@@ -42,7 +43,7 @@ type Store interface {
 	ListBusinesses(ctx context.Context) ([]Business, error)
 	ListBureaus(ctx context.Context) ([]Business, error)
 	Tariffs(ctx context.Context) ([]Tariff, error)
-	SaveTariff(ctx context.Context, tariff Tariff, setBy string, at time.Time) error
+	SaveTariff(ctx context.Context, tariff Tariff, setBy, source string, at time.Time) error
 	ListFeeSchedules(ctx context.Context) ([]FeeSchedule, error)
 	FeeSchedule(ctx context.Context, db *gorm.DB, kind, currency string) (FeeSchedule, error)
 	SaveFeeSchedule(ctx context.Context, schedule FeeSchedule, actorID string, at time.Time) error
@@ -99,6 +100,11 @@ func (s *Service) RegisterOperator(ctx context.Context, in auth.Signup) (auth.Us
 // RegisterForexBureau creates an unverified forex bureau owner. It does not create the bureau.
 func (s *Service) RegisterForexBureau(ctx context.Context, in auth.Signup) (auth.User, error) {
 	return s.auth.RegisterForexBureau(ctx, in)
+}
+
+// RegisterGuide creates an unverified independent guide. A personal UGX wallet is opened by auth.
+func (s *Service) RegisterGuide(ctx context.Context, in auth.Signup) (auth.User, error) {
+	return s.auth.RegisterGuide(ctx, in)
 }
 
 // Create writes one operator organisation and the owner membership.

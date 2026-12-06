@@ -51,6 +51,12 @@ migrate-up:
 migrate-down:
 	@go run ./cmd/migrate down
 
+# Local demo guides, trips, and experiences (idempotent)
+seed:
+	@go run ./cmd/seed
+
+
+
 # Generate OpenAPI docs
 docs:
 	@swag init -g cmd/api/main.go -o docs --parseInternal --parseDependency
@@ -77,4 +83,4 @@ watch:
             fi; \
         fi
 
-.PHONY: all build run test clean watch docker-run docker-down itest lint migrate-up migrate-down docs
+.PHONY: all build run test clean watch docker-run docker-down itest lint migrate-up migrate-down seed docs

@@ -71,6 +71,16 @@ func (r *Repository) SetPhone(ctx context.Context, id, phone string, at time.Tim
 		Updates(map[string]any{"phone": phone, "updated_at": at}).Error)
 }
 
+func (r *Repository) SetKYCStatus(ctx context.Context, id, status string, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&UserRecord{}).Where("id = ?", id).
+		Updates(map[string]any{"kyc_status": status, "updated_at": at}).Error
+}
+
+func (r *Repository) SetAvatarURL(ctx context.Context, id, avatarURL string, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&UserRecord{}).Where("id = ?", id).
+		Updates(map[string]any{"avatar_url": avatarURL, "updated_at": at}).Error
+}
+
 func (r *Repository) SaveEmailToken(ctx context.Context, token EmailToken) error {
 	row := emailVerificationRow{
 		ID: token.ID, UserID: token.UserID, TokenHash: token.TokenHash, ExpiresAt: token.ExpiresAt, CreatedAt: time.Now().UTC(),
@@ -166,6 +176,7 @@ func fromRow(row UserRecord) User {
 		Status:          row.Status,
 		KYCStatus:       row.KYCStatus,
 		EmailVerifiedAt: row.EmailVerifiedAt,
+		AvatarURL:       row.AvatarURL,
 		CreatedAt:       row.CreatedAt,
 		UpdatedAt:       row.UpdatedAt,
 	}

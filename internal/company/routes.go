@@ -12,6 +12,7 @@ import (
 func (h *Controller) Mount(r *gin.Engine, authenticate gin.HandlerFunc) {
 	v1 := r.Group("/v1")
 	v1.POST("/operators", h.RegisterOperator)
+	v1.POST("/guides", h.RegisterGuide)
 	v1.POST("/bureaus", h.RegisterForexBureau)
 
 	authed := v1.Group("")
@@ -31,7 +32,8 @@ func (h *Controller) Mount(r *gin.Engine, authenticate gin.HandlerFunc) {
 	authed.POST("/wallets/send", h.SendWallet)
 	authed.POST("/wallets/topup", h.TopUp)
 	authed.POST("/mobile-money", h.MobileMoney)
-	authed.POST("/tips", h.SendTip)
+	// Username tips to crew wallets. Fair-price payee tips live in tips.Mount (/v1/tips).
+	authed.POST("/crew-tips", h.SendTip)
 	authed.PATCH("/wallets/:id", h.RenameWallet)
 	authed.GET("/tourists", h.ListTourists)
 	authed.GET("/companies/crew", h.Crew)

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -43,6 +44,8 @@ type UserStore interface {
 	SetEmailVerified(ctx context.Context, id string, at time.Time) error
 	SetStatus(ctx context.Context, id, status string, at time.Time) error
 	SetPhone(ctx context.Context, id, phone string, at time.Time) error
+	SetKYCStatus(ctx context.Context, id, status string, at time.Time) error
+	SetAvatarURL(ctx context.Context, id, avatarURL string, at time.Time) error
 	SaveEmailToken(ctx context.Context, token EmailToken) error
 	EmailToken(ctx context.Context, hash string) (EmailToken, error)
 	UseEmailToken(ctx context.Context, id string, at time.Time) error
@@ -65,9 +68,10 @@ type MembershipStore interface {
 	OrganisationID(ctx context.Context, userID string) (string, error)
 }
 
-// TouristWallets opens the VirungaPass Wallet that belongs to a new tourist.
+// TouristWallets opens wallets that belong to new self-serve accounts.
 type TouristWallets interface {
 	OpenTouristWallet(ctx context.Context, userID string) error
+	OpenGuideWallet(ctx context.Context, userID, displayName string) error
 }
 
 // Service registers people, issues sessions, and sends account email.
@@ -111,6 +115,11 @@ func (s *Service) RegisterForexBureau(ctx context.Context, in Signup) (User, err
 	return s.register(ctx, in, RoleForexBureauOwner, true)
 }
 
+// RegisterGuide creates an unverified independent guide with a personal UGX wallet.
+func (s *Service) RegisterGuide(ctx context.Context, in Signup) (User, error) {
+	return s.register(ctx, in, RoleGuide, true)
+}
+
 func (s *Service) register(ctx context.Context, in Signup, role string, requirePassword bool) (User, error) {
 	if requirePassword {
 		if err := validateSignup(in); err != nil {
@@ -152,6 +161,11 @@ func (s *Service) register(ctx context.Context, in Signup, role string, requireP
 	}
 	if role == RoleTourist {
 		if err := s.wallets.OpenTouristWallet(ctx, user.ID); err != nil {
+			return User{}, middleware.Internal("internal_error", "internal server error")
+		}
+	}
+	if role == RoleGuide {
+		if err := s.wallets.OpenGuideWallet(ctx, user.ID, user.FullName()); err != nil {
 			return User{}, middleware.Internal("internal_error", "internal server error")
 		}
 	}
@@ -497,6 +511,34 @@ func (s *Service) AcceptInvite(ctx context.Context, in AcceptInvite) (Session, e
 	return Session{Token: signed, User: user.public(invite.OrganisationID)}, nil
 }
 
+// UpdateAvatar saves a Cloudinary avatar URL (or clears it when empty).
+func (s *Service) UpdateAvatar(ctx context.Context, userID, avatarURL string) (PublicUser, error) {
+	avatarURL = strings.TrimSpace(avatarURL)
+	if !allowedAvatarURL(avatarURL) {
+		return PublicUser{}, middleware.Invalid("invalid_avatar", "avatar must be a Cloudinary https URL")
+	}
+	user, err := s.users.ByID(ctx, userID)
+	if err != nil {
+		return PublicUser{}, middleware.Unauthorized("invalid_credentials", "sign in again")
+	}
+	switch user.Role {
+	case RoleTourist, RoleGuide, RoleOperatorOwner, RoleForexBureauOwner:
+	default:
+		return PublicUser{}, middleware.Forbidden("forbidden", "you cannot set a profile picture here")
+	}
+	now := s.now()
+	if err := s.users.SetAvatarURL(ctx, user.ID, avatarURL, now); err != nil {
+		return PublicUser{}, middleware.Internal("internal_error", "internal server error")
+	}
+	user.AvatarURL = avatarURL
+	user.UpdatedAt = now
+	orgID, err := s.members.OrganisationID(ctx, user.ID)
+	if err != nil {
+		return PublicUser{}, middleware.Internal("internal_error", "internal server error")
+	}
+	return user.public(orgID), nil
+}
+
 // UpdatePhone saves a phone number on a tourist profile.
 func (s *Service) UpdatePhone(ctx context.Context, userID, phone string) (PublicUser, error) {
 	phone = strings.TrimSpace(phone)
@@ -574,9 +616,13 @@ func (s *Service) sendVerification(ctx context.Context, user User) error {
 	subject := "Verify your VirungaPay email"
 	text := "Verify your email: " + link
 	body := "<p>Verify your email: <a href=\"" + link + "\">" + link + "</a></p>"
-	if user.Role == RoleOperatorOwner {
+	if user.Role == RoleOperatorOwner || user.Role == RoleGuide {
 		subject = "Welcome to VirungaPay"
-		text = "Welcome to VirungaPay, " + user.FullName() + ".\n\nVerify your email to open your operator account: " + link
+		account := "operator account"
+		if user.Role == RoleGuide {
+			account = "guide account"
+		}
+		text = "Welcome to VirungaPay, " + user.FullName() + ".\n\nVerify your email to open your " + account + ": " + link
 		rendered, err := mail.RenderWelcome(mail.Welcome{
 			FirstName: user.FirstName,
 			FullName:  user.FullName(),
@@ -658,8 +704,21 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+func allowedAvatarURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Host)
+	return host == "res.cloudinary.com" || strings.HasSuffix(host, ".cloudinary.com")
+}
+
 func needsVerification(role string) bool {
-	return role == RoleTourist || role == RoleOperatorOwner || role == RoleForexBureauOwner
+	return role == RoleTourist || role == RoleOperatorOwner || role == RoleForexBureauOwner || role == RoleGuide
 }
 
 func allowed(role, audience string) bool {

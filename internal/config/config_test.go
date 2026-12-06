@@ -16,6 +16,8 @@ func TestLoad(t *testing.T) {
 	t.Setenv("DB_MAX_OPEN_CONNS", "10")
 	t.Setenv("DB_MAX_IDLE_CONNS", "2")
 	t.Setenv("DB_CONN_MAX_LIFETIME", "1m")
+	t.Setenv("FX_CHECK_EVERY_HOURS", "")
+	t.Setenv("FX_RATE_URL", "")
 
 	cfg, err := Load()
 	require.NoError(t, err)
@@ -25,6 +27,8 @@ func TestLoad(t *testing.T) {
 	require.Equal(t, 10, cfg.Database.MaxOpenConns)
 	require.Equal(t, 2, cfg.Database.MaxIdleConns)
 	require.Equal(t, time.Minute, cfg.Database.ConnMaxLifetime)
+	require.Equal(t, 6, cfg.FX.CheckEveryHours)
+	require.Empty(t, cfg.FX.RateURL)
 	require.False(t, cfg.ExposeDocs() && cfg.AppEnv == "production")
 	require.True(t, cfg.ExposeDocs())
 }

@@ -336,17 +336,21 @@ ORDER BY pair, quote_on DESC
 	return tariffs, nil
 }
 
-func (r *Repository) SaveTariff(ctx context.Context, tariff Tariff, setBy string, at time.Time) error {
+func (r *Repository) SaveTariff(ctx context.Context, tariff Tariff, setBy, source string, at time.Time) error {
+	if source == "" {
+		source = "staff"
+	}
 	return r.db.WithContext(ctx).Exec(`
-INSERT INTO fx_rates (id, pair, quote_on, integrator_rate, markup_bps, customer_rate, set_by, created_at, updated_at)
-VALUES (?, ?, ?::date, ?::numeric, ?, ?::numeric, ?, ?, ?)
+INSERT INTO fx_rates (id, pair, quote_on, integrator_rate, markup_bps, customer_rate, set_by, source, created_at, updated_at)
+VALUES (?, ?, ?::date, ?::numeric, ?, ?::numeric, NULLIF(?, '')::uuid, ?, ?, ?)
 ON CONFLICT (pair, quote_on) DO UPDATE SET
     integrator_rate = EXCLUDED.integrator_rate,
     markup_bps = EXCLUDED.markup_bps,
     customer_rate = EXCLUDED.customer_rate,
     set_by = EXCLUDED.set_by,
+    source = EXCLUDED.source,
     updated_at = EXCLUDED.updated_at
-`, tariff.ID, tariff.Pair, tariff.QuoteOn, tariff.IntegratorRate, tariff.MarkupBps, tariff.CustomerRate, setBy, at, at).Error
+`, tariff.ID, tariff.Pair, tariff.QuoteOn, tariff.IntegratorRate, tariff.MarkupBps, tariff.CustomerRate, setBy, source, at, at).Error
 }
 
 var errNotFound = errors.New("not found")

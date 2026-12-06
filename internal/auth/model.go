@@ -15,6 +15,7 @@ type UserRecord struct {
 	Status          string     `gorm:"type:user_status;not null"`
 	KYCStatus       string     `gorm:"column:kyc_status;type:kyc_status;not null"`
 	EmailVerifiedAt *time.Time `gorm:"column:email_verified_at"`
+	AvatarURL       string     `gorm:"column:avatar_url;not null;default:''"`
 	CreatedAt       time.Time  `gorm:"not null"`
 	UpdatedAt       time.Time  `gorm:"not null"`
 }
@@ -86,6 +87,7 @@ type User struct {
 	Status          string
 	KYCStatus       string
 	EmailVerifiedAt *time.Time
+	AvatarURL       string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }
@@ -100,6 +102,8 @@ type PublicUser struct {
 	Email          string `json:"email"`
 	Phone          string `json:"phone,omitempty"`
 	Status         string `json:"status"`
+	KYCStatus      string `json:"kyc_status"`
+	AvatarURL      string `json:"avatar_url,omitempty"`
 	EmailVerified  bool   `json:"email_verified"`
 	OrganisationID string `json:"organisation_id,omitempty"`
 }
@@ -139,6 +143,11 @@ type SignupRequest struct {
 // ProfileRequest sets the signed-in tourist's phone number.
 type ProfileRequest struct {
 	Phone string `json:"phone" binding:"required" example:"+256700000000"`
+}
+
+// AvatarRequest sets or clears the signed-in user's profile picture.
+type AvatarRequest struct {
+	AvatarURL string `json:"avatar_url"`
 }
 
 // LoginRequest is the JSON body for login.
@@ -225,6 +234,10 @@ func (u User) FullName() string {
 }
 
 func (u User) public(organisationID string) PublicUser {
+	kyc := u.KYCStatus
+	if kyc == "" {
+		kyc = "none"
+	}
 	return PublicUser{
 		ID:             u.ID,
 		Role:           u.Role,
@@ -234,6 +247,8 @@ func (u User) public(organisationID string) PublicUser {
 		Email:          u.Email,
 		Phone:          u.Phone,
 		Status:         u.Status,
+		KYCStatus:      kyc,
+		AvatarURL:      u.AvatarURL,
 		EmailVerified:  u.EmailVerifiedAt != nil,
 		OrganisationID: organisationID,
 	}

@@ -472,7 +472,10 @@ func (s *Service) post(ctx context.Context, kind, currency string, gross *big.Ra
 }
 
 func (s *Service) apply(ctx context.Context, tx *gorm.DB, kind, currency string, at time.Time, gross, fee, net *big.Rat, detail txnDetail, rows []posting) error {
-	groupID := uuid.NewString()
+	return s.applyWithGroup(ctx, tx, uuid.NewString(), kind, currency, at, gross, fee, net, detail, rows)
+}
+
+func (s *Service) applyWithGroup(ctx context.Context, tx *gorm.DB, groupID, kind, currency string, at time.Time, gross, fee, net *big.Rat, detail txnDetail, rows []posting) error {
 	for _, row := range rows {
 		if row.delta.Sign() == 0 {
 			continue

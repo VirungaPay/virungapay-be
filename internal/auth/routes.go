@@ -22,6 +22,7 @@ func (h *Controller) Mount(r *gin.Engine) {
 	authed.Use(middleware.RequireAuth(h))
 	authed.GET("/me", h.Me)
 	authed.PATCH("/me", h.UpdateProfile)
+	authed.PATCH("/me/avatar", h.UpdateAvatar)
 
 	admin := r.Group("/admin/v1")
 	admin.POST("/auth/login", h.AdminLogin)

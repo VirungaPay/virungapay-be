@@ -281,7 +281,37 @@ func (s *Service) SetTariff(ctx context.Context, actorID, role, pair, integrator
 		ID: uuid.NewString(), Pair: pair, QuoteOn: s.quoteDate(),
 		IntegratorRate: integrator, MarkupBps: markupBps, CustomerRate: customer,
 	}
-	if err := s.store.SaveTariff(ctx, tariff, actorID, now); err != nil {
+	if err := s.store.SaveTariff(ctx, tariff, actorID, "staff", now); err != nil {
+		return Tariff{}, middleware.Internal("internal_error", "internal server error")
+	}
+	return tariff, nil
+}
+
+// ApplyQuotedRate stores a partner quotation and keeps the markup already saved for that pair.
+func (s *Service) ApplyQuotedRate(ctx context.Context, pair, integrator string) (Tariff, error) {
+	if pair != pairUSDUGX {
+		return Tariff{}, middleware.Invalid("invalid_request", "choose USD/UGX")
+	}
+	tariffs, err := s.store.Tariffs(ctx)
+	if err != nil {
+		return Tariff{}, middleware.Internal("internal_error", "internal server error")
+	}
+	markup := 0
+	for _, tariff := range tariffs {
+		if tariff.Pair == pair {
+			markup = tariff.MarkupBps
+		}
+	}
+	customer, err := customerRate(integrator, markup)
+	if err != nil {
+		return Tariff{}, middleware.Invalid("invalid_request", "the quotation must be a positive number")
+	}
+	now := s.now()
+	tariff := Tariff{
+		ID: uuid.NewString(), Pair: pair, QuoteOn: s.quoteDate(),
+		IntegratorRate: integrator, MarkupBps: markup, CustomerRate: customer,
+	}
+	if err := s.store.SaveTariff(ctx, tariff, "", "schedule", now); err != nil {
 		return Tariff{}, middleware.Internal("internal_error", "internal server error")
 	}
 	return tariff, nil

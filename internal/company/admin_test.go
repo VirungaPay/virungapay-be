@@ -88,6 +88,23 @@ func TestOnlyStaffCanSetTheDaysTariff(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestScheduledQuoteKeepsTheSavedMarkup(t *testing.T) {
+	store := newMemCompany()
+	svc := NewService(store, &memRegistrar{}, &mail.Recorder{}, func(_ context.Context, fn func(tx *gorm.DB) error) error {
+		return fn(nil)
+	}, "http://app.test")
+	ctx := context.Background()
+
+	_, err := svc.SetTariff(ctx, "staff-1", auth.RoleVAFinance, "USD/UGX", "3600", 100)
+	require.NoError(t, err)
+
+	refreshed, err := svc.ApplyQuotedRate(ctx, "USD/UGX", "3700")
+	require.NoError(t, err)
+	require.Equal(t, 100, refreshed.MarkupBps)
+	require.Equal(t, "3700", refreshed.IntegratorRate)
+	require.Equal(t, "3737.00000000", refreshed.CustomerRate)
+}
+
 func TestStaffCanAddAForexBureau(t *testing.T) {
 	store := newMemCompany()
 	box := &mail.Recorder{}

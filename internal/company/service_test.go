@@ -243,7 +243,7 @@ func (m *memCompany) Tariffs(context.Context) ([]Tariff, error) {
 	return tariffs, nil
 }
 
-func (m *memCompany) SaveTariff(_ context.Context, tariff Tariff, _ string, _ time.Time) error {
+func (m *memCompany) SaveTariff(_ context.Context, tariff Tariff, _, _ string, _ time.Time) error {
 	if m.tariffs == nil {
 		m.tariffs = map[string]Tariff{}
 	}
@@ -463,6 +463,10 @@ func (m *memRegistrar) RegisterOperator(_ context.Context, in auth.Signup) (auth
 
 func (m *memRegistrar) RegisterForexBureau(_ context.Context, in auth.Signup) (auth.User, error) {
 	return auth.User{ID: "bureau-owner-1", Role: auth.RoleForexBureauOwner, FirstName: in.FirstName, LastName: in.LastName, Email: in.Email, Status: auth.StatusActive}, nil
+}
+
+func (m *memRegistrar) RegisterGuide(_ context.Context, in auth.Signup) (auth.User, error) {
+	return auth.User{ID: "guide-self-1", Role: auth.RoleGuide, FirstName: in.FirstName, LastName: in.LastName, Email: in.Email, Status: auth.StatusActive}, nil
 }
 
 func (m *memRegistrar) CreateInvitedUser(_ context.Context, name, email, _, role string) (auth.User, string, string, error) {

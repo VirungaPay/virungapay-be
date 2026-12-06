@@ -59,7 +59,7 @@ func TestTouristAndOperatorSignupFlow(t *testing.T) {
 		CORSOrigins: []string{"http://localhost:5173"},
 		Mail:        config.MailConfig{PublicURL: "http://app.test"},
 	}
-	handler, err := newHandler(cfg, db, box)
+	handler, _, err := newHandler(cfg, db, box)
 	require.NoError(t, err)
 
 	ready := httptest.NewRecorder()
