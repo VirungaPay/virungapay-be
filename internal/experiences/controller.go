@@ -51,6 +51,18 @@ func (h *Controller) Mount(r *gin.Engine, authenticate gin.HandlerFunc) {
 	guide.POST("/experiences/:id/slots/bulk", h.GuideBulkSlots)
 	guide.DELETE("/slots/:id", h.GuideDeleteSlot)
 	guide.GET("/bookings", h.GuideListBookings)
+
+	op := v1.Group("/operator")
+	op.Use(authenticate)
+	op.Use(middleware.RequireRoles(auth.RoleOperatorOwner, auth.RoleOperatorStaff))
+	op.GET("/experiences", h.OperatorListExperiences)
+	op.POST("/experiences", h.OperatorCreateExperience)
+	op.GET("/experiences/:id", h.OperatorGetExperience)
+	op.PUT("/experiences/:id", h.OperatorUpdateExperience)
+	op.POST("/experiences/:id/submit", h.OperatorSubmitExperience)
+	op.GET("/experiences/:id/slots", h.OperatorListSlots)
+	op.POST("/experiences/:id/slots", h.OperatorCreateSlot)
+	op.POST("/experiences/:id/slots/bulk", h.OperatorBulkSlots)
 }
 
 // MountAdmin registers staff supplier/experience/slot/fulfil/payables routes.
@@ -398,6 +410,7 @@ func parseListFilter(c *gin.Context) ListFilter {
 	f := ListFilter{
 		Region:   strings.TrimSpace(c.Query("region")),
 		Category: strings.TrimSpace(c.Query("category")),
+		Kind:     strings.ToLower(strings.TrimSpace(c.Query("kind"))),
 		Status:   strings.TrimSpace(c.Query("status")),
 	}
 	if v := strings.TrimSpace(c.Query("min_price")); v != "" {
@@ -544,4 +557,96 @@ func (h *Controller) GuideListBookings(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": out})
+}
+
+func (h *Controller) OperatorListExperiences(c *gin.Context) {
+	out, err := h.svc.ListOperatorListings(c.Request.Context(), middleware.UserID(c), middleware.Role(c))
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": out})
+}
+
+func (h *Controller) OperatorCreateExperience(c *gin.Context) {
+	var req OperatorListingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		middleware.WriteError(c, middleware.Invalid("invalid_request", "request body is invalid"))
+		return
+	}
+	out, err := h.svc.CreateOperatorListing(c.Request.Context(), middleware.UserID(c), middleware.Role(c), req)
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, out)
+}
+
+func (h *Controller) OperatorGetExperience(c *gin.Context) {
+	out, err := h.svc.GetOperatorListing(c.Request.Context(), middleware.UserID(c), middleware.Role(c), c.Param("id"))
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *Controller) OperatorUpdateExperience(c *gin.Context) {
+	var req OperatorListingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		middleware.WriteError(c, middleware.Invalid("invalid_request", "request body is invalid"))
+		return
+	}
+	out, err := h.svc.UpdateOperatorListing(c.Request.Context(), middleware.UserID(c), middleware.Role(c), c.Param("id"), req)
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *Controller) OperatorSubmitExperience(c *gin.Context) {
+	out, err := h.svc.SubmitOperatorListing(c.Request.Context(), middleware.UserID(c), middleware.Role(c), c.Param("id"))
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *Controller) OperatorListSlots(c *gin.Context) {
+	out, err := h.svc.ListOperatorSlots(c.Request.Context(), middleware.UserID(c), middleware.Role(c), c.Param("id"))
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": out})
+}
+
+func (h *Controller) OperatorCreateSlot(c *gin.Context) {
+	var req SlotRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		middleware.WriteError(c, middleware.Invalid("invalid_request", "request body is invalid"))
+		return
+	}
+	out, err := h.svc.CreateOperatorSlot(c.Request.Context(), middleware.UserID(c), middleware.Role(c), c.Param("id"), req)
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, out)
+}
+
+func (h *Controller) OperatorBulkSlots(c *gin.Context) {
+	var req BulkSlotsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		middleware.WriteError(c, middleware.Invalid("invalid_request", "request body is invalid"))
+		return
+	}
+	out, err := h.svc.BulkCreateOperatorSlots(c.Request.Context(), middleware.UserID(c), middleware.Role(c), c.Param("id"), req)
+	if err != nil {
+		middleware.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"items": out})
 }

@@ -1,4 +1,4 @@
-// Package seed loads local demo accounts, trips, and guide experiences.
+// Package seed loads local demo accounts, trips, tours, and events.
 package seed
 
 import (
@@ -34,7 +34,7 @@ type Account struct {
 }
 
 // Demo ensures local demo operators, guides (password login), a tourist,
-// paid itineraries ("trips"), and published guide experiences with slots.
+// paid itineraries ("trips"), published guide tours, and sample events with slots.
 // Safe to re-run: existing emails are left in place.
 func Demo(ctx context.Context, db *gorm.DB) (Result, error) {
 	out := Result{}
@@ -108,6 +108,13 @@ func Demo(ctx context.Context, db *gorm.DB) (Result, error) {
 	}
 	out.Experiences = exps
 	out.Slots = slots
+
+	evExps, evSlots, err := ensureSampleEvents(ctx, db, orgID, guideIDs, now)
+	if err != nil {
+		return out, err
+	}
+	out.Experiences += evExps
+	out.Slots += evSlots
 	return out, nil
 }
 
@@ -122,24 +129,34 @@ func ensureUser(ctx context.Context, db *gorm.DB, spec userSpec) (string, error)
 	if err != nil {
 		return "", err
 	}
+	phone := strings.TrimSpace(spec.Phone)
+	if id == "" && phone != "" {
+		// Demo phones are fixed; reuse the account if the email was changed locally.
+		_ = db.WithContext(ctx).Raw(`SELECT id::text FROM users WHERE phone = ?`, phone).Scan(&id).Error
+	}
 	if id != "" {
 		// Keep password in sync for demo accounts so "password1" always works.
 		_ = db.WithContext(ctx).Exec(`
-UPDATE users SET password_hash = ?, status = 'active', email_verified_at = COALESCE(email_verified_at, ?),
-    kyc_status = CASE WHEN ? = 'tourist' THEN 'verified'::kyc_status ELSE kyc_status END,
-    updated_at = ?
-WHERE id = ?`, spec.Hash, spec.At, spec.Role, spec.At, id).Error
+UPDATE users SET password_hash = ?, status = 'active', email = lower(?), role = ?,
+  first_name = ?, last_name = ?,
+  phone = COALESCE(NULLIF(?, ''), phone),
+  email_verified_at = COALESCE(email_verified_at, ?),
+  kyc_status = CASE WHEN ? = 'tourist' THEN 'verified'::kyc_status ELSE kyc_status END,
+  updated_at = ?
+WHERE id = ?`,
+			spec.Hash, spec.Email, spec.Role, spec.First, spec.Last, phone, spec.At, spec.Role, spec.At, id,
+		).Error
 		return id, nil
 	}
 	id = uuid.NewString()
-	phone := interface{}(nil)
-	if strings.TrimSpace(spec.Phone) != "" {
-		phone = strings.TrimSpace(spec.Phone)
+	var phoneArg interface{}
+	if phone != "" {
+		phoneArg = phone
 	}
 	err = db.WithContext(ctx).Exec(`
 INSERT INTO users (id, role, first_name, last_name, email, phone, password_hash, status, kyc_status, email_verified_at, created_at, updated_at)
 VALUES (?, ?, ?, ?, lower(?), ?, ?, 'active', ?::kyc_status, ?, ?, ?)`,
-		id, spec.Role, spec.First, spec.Last, spec.Email, phone, spec.Hash, spec.KYC, spec.At, spec.At, spec.At,
+		id, spec.Role, spec.First, spec.Last, spec.Email, phoneArg, spec.Hash, spec.KYC, spec.At, spec.At, spec.At,
 	).Error
 	return id, err
 }
@@ -310,11 +327,11 @@ func ensureGuideExperiences(ctx context.Context, db *gorm.DB, guideIDs []string,
 			expID = uuid.NewString()
 			err = db.WithContext(ctx).Exec(`
 INSERT INTO experiences (
-  id, guide_user_id, title, slug, summary, description, region, category,
+  id, guide_user_id, kind, schedule_type, title, slug, summary, description, region, category,
   duration_minutes, price_minor, price_currency, max_party_size, includes,
   cancellation_policy, status, commission_bps, media, created_at, updated_at
 ) VALUES (
-  ?, ?, ?, ?, ?, ?, ?, ?,
+  ?, ?, 'tour', 'slot_based', ?, ?, ?, ?, ?, ?,
   180, ?, 'UGX', 6, '["Local guide","Water"]'::jsonb,
   'moderate', 'published', 1000, '[]'::jsonb, ?, ?
 )`, expID, guideID, L.Title, L.Slug, L.Summary, L.Summary, L.Region, L.Category, L.Price, at, at).Error
@@ -325,7 +342,7 @@ INSERT INTO experiences (
 		} else {
 			_ = db.WithContext(ctx).Exec(`
 UPDATE experiences SET status = 'published', commission_bps = GREATEST(commission_bps, 1000),
-  guide_user_id = ?, price_currency = 'UGX', updated_at = ?
+  guide_user_id = ?, price_currency = 'UGX', kind = 'tour', schedule_type = 'slot_based', updated_at = ?
 WHERE id = ?`, guideID, at, expID).Error
 		}
 		// Three future morning slots.
@@ -349,8 +366,166 @@ VALUES (?, ?, ?, 6, 0, ?)`, uuid.NewString(), expID, starts, at).Error
 	return experiences, slots, nil
 }
 
+func ensureSampleEvents(ctx context.Context, db *gorm.DB, orgID string, guideIDs []string, at time.Time) (experiences, slots int, err error) {
+	type eventSpec struct {
+		Slug, Title, Summary, Region, Category, Schedule string
+		Price                                          int64
+		AnnualMonth, AnnualDay                         int
+		Owner                                          string // "org" or "guide"
+		GuideIdx                                       int
+		StartsOffsetDays                               int // for one_time / first annual occurrence hour fixed 10:00 UTC
+		Capacity                                       int
+	}
+	events := []eventSpec{
+		{
+			Slug: "seed-kigezi-cultural-night", Title: "Kigezi cultural night",
+			Summary: "One evening of dance, food, and storytelling with local performers.",
+			Region: "Kabale", Category: "culture", Schedule: "one_time", Price: 95000,
+			Owner: "org", StartsOffsetDays: 14, Capacity: 80,
+		},
+		{
+			Slug: "seed-bwindi-gorilla-naming", Title: "Bwindi gorilla naming ceremony",
+			Summary: "Annual community ceremony celebrating newborn gorillas — tickets support park communities.",
+			Region: "Bwindi", Category: "conservation", Schedule: "annual", Price: 250000,
+			AnnualMonth: 9, AnnualDay: 12, Owner: "org", StartsOffsetDays: 0, Capacity: 120,
+		},
+		{
+			Slug: "seed-queen-elizabeth-wildlife-fair", Title: "Queen Elizabeth wildlife fair",
+			Summary: "A one-day fair with ranger talks, craft stalls, and family activities.",
+			Region: "Kasese", Category: "nature", Schedule: "one_time", Price: 45000,
+			Owner: "org", StartsOffsetDays: 28, Capacity: 200,
+		},
+		{
+			Slug: "seed-fort-portal-harvest-festival", Title: "Fort Portal harvest festival",
+			Summary: "Guide-hosted annual harvest celebration with farm visits and a shared meal.",
+			Region: "Fort Portal", Category: "food", Schedule: "annual", Price: 110000,
+			AnnualMonth: 6, AnnualDay: 21, Owner: "guide", GuideIdx: 0, Capacity: 40,
+		},
+	}
+
+	for _, ev := range events {
+		var expID string
+		_ = db.WithContext(ctx).Raw(`SELECT id::text FROM experiences WHERE slug = ?`, ev.Slug).Scan(&expID).Error
+
+		var startsAt time.Time
+		switch ev.Schedule {
+		case "annual":
+			month, day := ev.AnnualMonth, ev.AnnualDay
+			if month < 1 {
+				month = 1
+			}
+			if day < 1 {
+				day = 1
+			}
+			year := at.Year()
+			startsAt = time.Date(year, time.Month(month), day, 10, 0, 0, 0, time.UTC)
+			if !startsAt.After(at) {
+				startsAt = time.Date(year+1, time.Month(month), day, 10, 0, 0, 0, time.UTC)
+			}
+		default:
+			startsAt = time.Date(at.Year(), at.Month(), at.Day(), 10, 0, 0, 0, time.UTC).
+				AddDate(0, 0, max(1, ev.StartsOffsetDays))
+		}
+		capacity := ev.Capacity
+		if capacity <= 0 {
+			capacity = 50
+		}
+
+		if expID == "" {
+			expID = uuid.NewString()
+			desc := ev.Summary + " Book ahead — limited capacity."
+			if ev.Owner == "org" {
+				err = db.WithContext(ctx).Exec(`
+INSERT INTO experiences (
+  id, organisation_id, kind, schedule_type, annual_month, annual_day,
+  title, slug, summary, description, region, category,
+  duration_minutes, price_minor, price_currency, max_party_size, includes,
+  cancellation_policy, status, commission_bps, media, created_at, updated_at
+) VALUES (
+  ?, ?, 'event', ?, NULLIF(?, 0), NULLIF(?, 0),
+  ?, ?, ?, ?, ?, ?,
+  240, ?, 'UGX', ?, ?::jsonb,
+  'moderate', 'published', 1000, '[]'::jsonb, ?, ?
+)`,
+					expID, orgID, ev.Schedule, ev.AnnualMonth, ev.AnnualDay,
+					ev.Title, ev.Slug, ev.Summary, desc, ev.Region, ev.Category,
+					ev.Price, capacity, `["Entry","Local hosts"]`, at, at,
+				).Error
+			} else {
+				guideID := guideIDs[0]
+				if ev.GuideIdx >= 0 && ev.GuideIdx < len(guideIDs) {
+					guideID = guideIDs[ev.GuideIdx]
+				}
+				err = db.WithContext(ctx).Exec(`
+INSERT INTO experiences (
+  id, guide_user_id, kind, schedule_type, annual_month, annual_day,
+  title, slug, summary, description, region, category,
+  duration_minutes, price_minor, price_currency, max_party_size, includes,
+  cancellation_policy, status, commission_bps, media, created_at, updated_at
+) VALUES (
+  ?, ?, 'event', ?, NULLIF(?, 0), NULLIF(?, 0),
+  ?, ?, ?, ?, ?, ?,
+  240, ?, 'UGX', ?, ?::jsonb,
+  'moderate', 'published', 1000, '[]'::jsonb, ?, ?
+)`,
+					expID, guideID, ev.Schedule, ev.AnnualMonth, ev.AnnualDay,
+					ev.Title, ev.Slug, ev.Summary, desc, ev.Region, ev.Category,
+					ev.Price, capacity, `["Entry","Local guide"]`, at, at,
+				).Error
+			}
+			if err != nil {
+				return experiences, slots, err
+			}
+			experiences++
+		} else {
+			_ = db.WithContext(ctx).Exec(`
+UPDATE experiences SET status = 'published', commission_bps = GREATEST(commission_bps, 1000),
+  kind = 'event', schedule_type = ?,
+  annual_month = NULLIF(?, 0), annual_day = NULLIF(?, 0),
+  price_currency = 'UGX', updated_at = ?
+WHERE id = ?`, ev.Schedule, ev.AnnualMonth, ev.AnnualDay, at, expID).Error
+			if ev.Owner == "org" && orgID != "" {
+				_ = db.WithContext(ctx).Exec(`
+UPDATE experiences SET organisation_id = ?, guide_user_id = NULL, supplier_id = NULL, updated_at = ?
+WHERE id = ?`, orgID, at, expID).Error
+			}
+		}
+
+		occurrenceTimes := []time.Time{startsAt}
+		if ev.Schedule == "annual" {
+			// Seed the following two years as well.
+			for y := 1; y <= 2; y++ {
+				occurrenceTimes = append(occurrenceTimes, startsAt.AddDate(y, 0, 0))
+			}
+		}
+		for _, starts := range occurrenceTimes {
+			var slotID string
+			_ = db.WithContext(ctx).Raw(`
+SELECT id::text FROM experience_slots WHERE experience_id = ? AND starts_at = ?`, expID, starts).Scan(&slotID).Error
+			if slotID != "" {
+				continue
+			}
+			err = db.WithContext(ctx).Exec(`
+INSERT INTO experience_slots (id, experience_id, starts_at, capacity, booked_count, created_at)
+VALUES (?, ?, ?, ?, 0, ?)`, uuid.NewString(), expID, starts, capacity, at).Error
+			if err != nil {
+				return experiences, slots, err
+			}
+			slots++
+		}
+	}
+	return experiences, slots, nil
+}
+
 func min(a, b int) int {
 	if a < b {
+		return a
+	}
+	return b
+}
+
+func max(a, b int) int {
+	if a > b {
 		return a
 	}
 	return b

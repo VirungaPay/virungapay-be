@@ -16,6 +16,13 @@ const (
 	PolicyModerate = "moderate"
 	PolicyStrict   = "strict"
 
+	KindTour  = "tour"
+	KindEvent = "event"
+
+	ScheduleSlotBased = "slot_based"
+	ScheduleOneTime   = "one_time"
+	ScheduleAnnual    = "annual"
+
 	BookingConfirmed = "confirmed"
 	BookingCancelled = "cancelled"
 	BookingFulfilled = "fulfilled"
@@ -43,11 +50,17 @@ type Supplier struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-// Experience is a curated listing. Guide-owned rows use guide_user_id + local currency (UGX).
+// Experience is a curated tour or event listing.
+// Ownership is exactly one of supplier_id, guide_user_id, or organisation_id.
 type Experience struct {
 	ID                 string     `json:"id"`
 	SupplierID         string     `json:"supplier_id,omitempty"`
 	GuideUserID        string     `json:"guide_user_id,omitempty"`
+	OrganisationID     string     `json:"organisation_id,omitempty"`
+	Kind               string     `json:"kind"`
+	ScheduleType       string     `json:"schedule_type"`
+	AnnualMonth        *int       `json:"annual_month,omitempty"`
+	AnnualDay          *int       `json:"annual_day,omitempty"`
 	Title              string     `json:"title"`
 	Slug               string     `json:"slug"`
 	Summary            string     `json:"summary"`
@@ -185,9 +198,13 @@ type SupplierRequest struct {
 }
 
 // ExperienceRequest is create/update body for staff-curated experiences.
-// supplier_id is required on create; optional on update of guide-owned listings.
+// supplier_id is required on create; optional on update of guide/org-owned listings.
 type ExperienceRequest struct {
 	SupplierID         string   `json:"supplier_id"`
+	Kind               string   `json:"kind"`
+	ScheduleType       string   `json:"schedule_type"`
+	AnnualMonth        *int     `json:"annual_month"`
+	AnnualDay          *int     `json:"annual_day"`
 	Title              string   `json:"title" binding:"required"`
 	Slug               string   `json:"slug"`
 	Summary            string   `json:"summary"`
@@ -202,10 +219,17 @@ type ExperienceRequest struct {
 	CancellationPolicy string   `json:"cancellation_policy"`
 	CommissionBps      *int     `json:"commission_bps"`
 	Media              []string `json:"media"`
+	// StartsAt seeds the first slot for one_time events (and optional first occurrence for annual).
+	StartsAt *time.Time `json:"starts_at"`
+	Capacity int        `json:"capacity"`
 }
 
 // GuideExperienceRequest is create/update body for guide-owned listings.
 type GuideExperienceRequest struct {
+	Kind               string   `json:"kind"`
+	ScheduleType       string   `json:"schedule_type"`
+	AnnualMonth        *int     `json:"annual_month"`
+	AnnualDay          *int     `json:"annual_day"`
 	Title              string   `json:"title" binding:"required"`
 	Slug               string   `json:"slug"`
 	Summary            string   `json:"summary"`
@@ -219,6 +243,31 @@ type GuideExperienceRequest struct {
 	Includes           []string `json:"includes"`
 	CancellationPolicy string   `json:"cancellation_policy"`
 	Media              []string `json:"media"`
+	StartsAt           *time.Time `json:"starts_at"`
+	Capacity           int        `json:"capacity"`
+}
+
+// OperatorListingRequest is create/update body for business-owned tours and events.
+type OperatorListingRequest struct {
+	Kind               string     `json:"kind"`
+	ScheduleType       string     `json:"schedule_type"`
+	AnnualMonth        *int       `json:"annual_month"`
+	AnnualDay          *int       `json:"annual_day"`
+	Title              string     `json:"title" binding:"required"`
+	Slug               string     `json:"slug"`
+	Summary            string     `json:"summary"`
+	Description        string     `json:"description"`
+	Region             string     `json:"region"`
+	Category           string     `json:"category"`
+	DurationMinutes    int        `json:"duration_minutes"`
+	PriceMinor         int64      `json:"price_minor" binding:"required"`
+	PriceCurrency      string     `json:"price_currency"`
+	MaxPartySize       int        `json:"max_party_size"`
+	Includes           []string   `json:"includes"`
+	CancellationPolicy string     `json:"cancellation_policy"`
+	Media              []string   `json:"media"`
+	StartsAt           *time.Time `json:"starts_at"`
+	Capacity           int        `json:"capacity"`
 }
 
 // SlotRequest is a single slot create.

@@ -144,6 +144,7 @@ func newHandler(cfg config.Config, db database.Service, sender mail.Sender) (htt
 		},
 	)
 	expSvc.SetReceiptSink(impactSvc)
+	expSvc.SetOrgResolver(companies)
 	tipsCtrl := tips.NewController(tipsSvc)
 	impactCtrl := impact.NewController(impactSvc)
 	expCtrl := experiences.NewController(expSvc)

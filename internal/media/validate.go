@@ -41,7 +41,7 @@ func NormalizeExperienceMedia(urls []string) ([]string, error) {
 		out = append(out, u)
 	}
 	if len(out) > MaxExperienceMedia {
-		return nil, middleware.Invalid("too_many_media", "experiences can have at most 5 pictures")
+		return nil, middleware.Invalid("too_many_media", "tours can have at most 5 pictures")
 	}
 	return out, nil
 }

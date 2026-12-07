@@ -33,6 +33,22 @@ func (r *Repository) OrganisationID(ctx context.Context, userID string) (string,
 	return row.OrganisationID, nil
 }
 
+// OwnerUserID returns the operator_owner user for an organisation, if any.
+func (r *Repository) OwnerUserID(ctx context.Context, organisationID string) (string, error) {
+	var row memberRow
+	err := r.db.WithContext(ctx).
+		Where("organisation_id = ? AND member_role = ?", organisationID, auth.RoleOperatorOwner).
+		Order("created_at ASC").
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return row.UserID, nil
+}
+
 func (r *Repository) FindByTokenHash(ctx context.Context, hash string) (auth.PendingInvite, error) {
 	var row inviteRow
 	err := r.db.WithContext(ctx).Where("token_hash = ?", hash).First(&row).Error

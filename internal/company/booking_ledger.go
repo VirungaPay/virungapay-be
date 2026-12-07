@@ -44,7 +44,7 @@ func (s *Service) HoldBooking(ctx context.Context, tx *gorm.DB, userID string, a
 		{wallet: ova.ID, delta: new(big.Rat).Set(gross), direction: "in"},
 	}
 	if err := s.applyWithGroup(ctx, tx, groupID, "booking_hold", currency, at, gross, zero, gross, txnDetail{
-		FromName: "Tourist", ToName: experienceTitle, InvoiceNumber: "experience-hold",
+		FromName: "Tourist", ToName: experienceTitle, InvoiceNumber: "tour-hold",
 	}, rows); err != nil {
 		return "", err
 	}
@@ -63,7 +63,7 @@ func (s *Service) CaptureBooking(ctx context.Context, tx *gorm.DB, commissionMin
 	if commissionMinor == 0 {
 		// Still record a zero-fee capture marker via a no-op fee of 0 — insert txn only.
 		if err := s.applyWithGroup(ctx, tx, groupID, "booking_capture", currency, at, zero, zero, zero, txnDetail{
-			FromName: experienceTitle, ToName: "Platform", InvoiceNumber: "experience-capture",
+			FromName: experienceTitle, ToName: "Platform", InvoiceNumber: "tour-capture",
 		}, nil); err != nil {
 			return "", err
 		}
@@ -86,7 +86,7 @@ func (s *Service) CaptureBooking(ctx context.Context, tx *gorm.DB, commissionMin
 		{wallet: fees.ID, delta: new(big.Rat).Set(fee), direction: "in"},
 	}
 	if err := s.applyWithGroup(ctx, tx, groupID, "booking_capture", currency, at, fee, fee, zero, txnDetail{
-		FromName: experienceTitle, ToName: "Platform", InvoiceNumber: "experience-capture",
+		FromName: experienceTitle, ToName: "Platform", InvoiceNumber: "tour-capture",
 	}, rows); err != nil {
 		return "", err
 	}
@@ -118,7 +118,7 @@ func (s *Service) RefundBooking(ctx context.Context, tx *gorm.DB, userID string,
 		{wallet: ova.ID, delta: new(big.Rat).Neg(gross), direction: "out"},
 	}
 	if err := s.applyWithGroup(ctx, tx, groupID, "booking_refund", currency, at, gross, zero, gross, txnDetail{
-		FromName: experienceTitle, ToName: "Tourist", InvoiceNumber: "experience-refund",
+		FromName: experienceTitle, ToName: "Tourist", InvoiceNumber: "tour-refund",
 	}, rows); err != nil {
 		return "", err
 	}

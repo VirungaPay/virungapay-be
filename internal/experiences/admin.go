@@ -180,7 +180,7 @@ func (s *Service) upsertExperience(ctx context.Context, actorID, role, id string
 	if id != "" {
 		existing, err = s.store.ExperienceByID(ctx, id)
 		if errors.Is(err, errNotFound) {
-			return Experience{}, middleware.NotFound("not_found", "experience was not found")
+			return Experience{}, middleware.NotFound("not_found", "tour was not found")
 		}
 		if err != nil {
 			return Experience{}, middleware.Internal("internal_error", "internal server error")
@@ -252,10 +252,28 @@ func (s *Service) upsertExperience(ctx context.Context, actorID, role, id string
 	if err != nil {
 		return Experience{}, err
 	}
+	kind, err := normalizeKind(req.Kind)
+	if err != nil {
+		return Experience{}, err
+	}
+	schedule, month, day, err := normalizeSchedule(kind, req.ScheduleType, req.AnnualMonth, req.AnnualDay)
+	if err != nil {
+		return Experience{}, err
+	}
+	capacity := req.Capacity
+	if capacity <= 0 {
+		capacity = party
+	}
 	now := s.now()
+	seedTimes, err := seedSlotTimes(schedule, month, day, req.StartsAt, now, 3)
+	if err != nil {
+		return Experience{}, err
+	}
 	if id == "" {
 		exp := Experience{
-			ID: uuid.NewString(), SupplierID: supplierID, Title: title, Slug: slug,
+			ID: uuid.NewString(), SupplierID: supplierID, Kind: kind, ScheduleType: schedule,
+			AnnualMonth: month, AnnualDay: day,
+			Title: title, Slug: slug,
 			Summary: strings.TrimSpace(req.Summary), Description: strings.TrimSpace(req.Description),
 			Region: strings.TrimSpace(req.Region), Category: strings.TrimSpace(req.Category),
 			DurationMinutes: duration, PriceMinor: req.PriceMinor, PriceCurrency: currency,
@@ -269,6 +287,9 @@ func (s *Service) upsertExperience(ctx context.Context, actorID, role, id string
 		if err := s.store.InsertExperience(ctx, exp); err != nil {
 			return Experience{}, middleware.Internal("internal_error", "internal server error")
 		}
+		if err := s.seedSlots(ctx, actorID, exp.ID, seedTimes, capacity); err != nil {
+			return Experience{}, err
+		}
 		if s.audit != nil {
 			_ = s.audit.Write(ctx, nil, audit.Entry{
 				ActorUserID: actorID, Action: "experience.create", EntityType: "experience", EntityID: exp.ID, After: exp,
@@ -279,9 +300,13 @@ func (s *Service) upsertExperience(ctx context.Context, actorID, role, id string
 	if req.CommissionBps == nil {
 		commission = existing.CommissionBps
 	}
-	if existing.GuideUserID == "" {
+	if existing.GuideUserID == "" && existing.OrganisationID == "" {
 		existing.SupplierID = supplierID
 	}
+	existing.Kind = kind
+	existing.ScheduleType = schedule
+	existing.AnnualMonth = month
+	existing.AnnualDay = day
 	existing.Title = title
 	existing.Slug = slug
 	existing.Summary = strings.TrimSpace(req.Summary)
@@ -304,6 +329,11 @@ func (s *Service) upsertExperience(ctx context.Context, actorID, role, id string
 	if err := s.store.UpdateExperience(ctx, existing); err != nil {
 		return Experience{}, middleware.Internal("internal_error", "internal server error")
 	}
+	if len(seedTimes) > 0 {
+		if err := s.seedSlots(ctx, actorID, existing.ID, seedTimes, capacity); err != nil {
+			return Experience{}, err
+		}
+	}
 	if s.audit != nil {
 		_ = s.audit.Write(ctx, nil, audit.Entry{
 			ActorUserID: actorID, Action: "experience.update", EntityType: "experience", EntityID: existing.ID, After: existing,
@@ -318,7 +348,7 @@ func (s *Service) GetExperienceAdmin(ctx context.Context, role, id string) (Expe
 	}
 	exp, err := s.store.ExperienceByID(ctx, id)
 	if errors.Is(err, errNotFound) {
-		return Experience{}, middleware.NotFound("not_found", "experience was not found")
+		return Experience{}, middleware.NotFound("not_found", "tour was not found")
 	}
 	if err != nil {
 		return Experience{}, middleware.Internal("internal_error", "internal server error")
@@ -337,7 +367,7 @@ func (s *Service) GetExperienceAdmin(ctx context.Context, role, id string) (Expe
 func (s *Service) SubmitExperience(ctx context.Context, actorID, role, id string) (Experience, error) {
 	return s.transitionExperience(ctx, actorID, role, id, StatusPendingReview, "experience.submit", func(e Experience, _ *Supplier) error {
 		if e.Status != StatusDraft && e.Status != StatusPendingReview {
-			return middleware.Unprocessable("invalid_status", "only draft experiences can be submitted")
+			return middleware.Unprocessable("invalid_status", "only draft tours can be submitted")
 		}
 		if e.Status == StatusPendingReview {
 			return nil
@@ -349,7 +379,7 @@ func (s *Service) SubmitExperience(ctx context.Context, actorID, role, id string
 func (s *Service) PublishExperience(ctx context.Context, actorID, role, id string) (Experience, error) {
 	return s.transitionExperience(ctx, actorID, role, id, StatusPublished, "experience.publish", func(e Experience, sup *Supplier) error {
 		if e.Status != StatusPendingReview && e.Status != StatusDraft && e.Status != StatusPublished {
-			return middleware.Unprocessable("invalid_status", "experience cannot be published from this status")
+			return middleware.Unprocessable("invalid_status", "tour cannot be published from this status")
 		}
 		if e.Status != StatusPublished {
 			if err := media.RequireExperienceMediaCount(e.Media); err != nil {
@@ -395,13 +425,13 @@ func (s *Service) RejectExperience(ctx context.Context, actorID, role, id, note 
 	}
 	exp, err := s.store.ExperienceByID(ctx, id)
 	if errors.Is(err, errNotFound) {
-		return Experience{}, middleware.NotFound("not_found", "experience was not found")
+		return Experience{}, middleware.NotFound("not_found", "tour was not found")
 	}
 	if err != nil {
 		return Experience{}, middleware.Internal("internal_error", "internal server error")
 	}
 	if exp.Status != StatusPendingReview {
-		return Experience{}, middleware.Unprocessable("invalid_status", "only pending_review experiences can be sent back")
+		return Experience{}, middleware.Unprocessable("invalid_status", "only pending_review tours can be sent back")
 	}
 	exp.Status = StatusDraft
 	exp.UpdatedAt = s.now()
@@ -435,7 +465,7 @@ func (s *Service) transitionExperience(ctx context.Context, actorID, role, id, n
 	}
 	exp, err := s.store.ExperienceByID(ctx, id)
 	if errors.Is(err, errNotFound) {
-		return Experience{}, middleware.NotFound("not_found", "experience was not found")
+		return Experience{}, middleware.NotFound("not_found", "tour was not found")
 	}
 	if err != nil {
 		return Experience{}, middleware.Internal("internal_error", "internal server error")
@@ -479,7 +509,7 @@ func (s *Service) CreateSlot(ctx context.Context, actorID, role, experienceID st
 		return Slot{}, middleware.Forbidden("forbidden", "staff only")
 	}
 	if _, err := s.store.ExperienceByID(ctx, experienceID); errors.Is(err, errNotFound) {
-		return Slot{}, middleware.NotFound("not_found", "experience was not found")
+		return Slot{}, middleware.NotFound("not_found", "tour was not found")
 	} else if err != nil {
 		return Slot{}, middleware.Internal("internal_error", "internal server error")
 	}
@@ -517,7 +547,7 @@ func (s *Service) BulkCreateSlots(ctx context.Context, actorID, role, experience
 		return nil, middleware.Forbidden("forbidden", "staff only")
 	}
 	if _, err := s.store.ExperienceByID(ctx, experienceID); errors.Is(err, errNotFound) {
-		return nil, middleware.NotFound("not_found", "experience was not found")
+		return nil, middleware.NotFound("not_found", "tour was not found")
 	} else if err != nil {
 		return nil, middleware.Internal("internal_error", "internal server error")
 	}

@@ -45,6 +45,11 @@ type experienceRow struct {
 	ID                 string
 	SupplierID         sql.NullString
 	GuideUserID        sql.NullString `gorm:"column:guide_user_id"`
+	OrganisationID     sql.NullString `gorm:"column:organisation_id"`
+	Kind               string
+	ScheduleType       string         `gorm:"column:schedule_type"`
+	AnnualMonth        sql.NullInt64  `gorm:"column:annual_month"`
+	AnnualDay          sql.NullInt64  `gorm:"column:annual_day"`
 	Title              string
 	Slug               string
 	Summary            string
@@ -149,8 +154,17 @@ func encodeJSONArray(items []string) []byte {
 }
 
 func experienceFromRow(row experienceRow) Experience {
+	kind := row.Kind
+	if kind == "" {
+		kind = KindTour
+	}
+	schedule := row.ScheduleType
+	if schedule == "" {
+		schedule = ScheduleSlotBased
+	}
 	e := Experience{
 		ID: row.ID, Title: row.Title, Slug: row.Slug,
+		Kind: kind, ScheduleType: schedule,
 		Summary: row.Summary, Description: row.Description, Region: row.Region,
 		Category: row.Category, DurationMinutes: row.DurationMinutes,
 		PriceMinor: row.PriceMinor, PriceCurrency: row.PriceCurrency,
@@ -165,7 +179,25 @@ func experienceFromRow(row experienceRow) Experience {
 	if row.GuideUserID.Valid {
 		e.GuideUserID = row.GuideUserID.String
 	}
+	if row.OrganisationID.Valid {
+		e.OrganisationID = row.OrganisationID.String
+	}
+	if row.AnnualMonth.Valid {
+		m := int(row.AnnualMonth.Int64)
+		e.AnnualMonth = &m
+	}
+	if row.AnnualDay.Valid {
+		d := int(row.AnnualDay.Int64)
+		e.AnnualDay = &d
+	}
 	return e
+}
+
+func nullInt(v *int) sql.NullInt64 {
+	if v == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: int64(*v), Valid: true}
 }
 
 func nullUUID(id string) sql.NullString {
@@ -275,8 +307,18 @@ func (r *Repository) ListSuppliers(ctx context.Context, status string) ([]Suppli
 }
 
 func (r *Repository) InsertExperience(ctx context.Context, e Experience) error {
+	kind := e.Kind
+	if kind == "" {
+		kind = KindTour
+	}
+	schedule := e.ScheduleType
+	if schedule == "" {
+		schedule = ScheduleSlotBased
+	}
 	row := experienceRow{
 		ID: e.ID, SupplierID: nullUUID(e.SupplierID), GuideUserID: nullUUID(e.GuideUserID),
+		OrganisationID: nullUUID(e.OrganisationID), Kind: kind, ScheduleType: schedule,
+		AnnualMonth: nullInt(e.AnnualMonth), AnnualDay: nullInt(e.AnnualDay),
 		Title: e.Title, Slug: e.Slug, Summary: e.Summary,
 		Description: e.Description, Region: e.Region, Category: e.Category,
 		DurationMinutes: e.DurationMinutes, PriceMinor: e.PriceMinor, PriceCurrency: e.PriceCurrency,
@@ -288,8 +330,18 @@ func (r *Repository) InsertExperience(ctx context.Context, e Experience) error {
 }
 
 func (r *Repository) UpdateExperience(ctx context.Context, e Experience) error {
+	kind := e.Kind
+	if kind == "" {
+		kind = KindTour
+	}
+	schedule := e.ScheduleType
+	if schedule == "" {
+		schedule = ScheduleSlotBased
+	}
 	res := r.db.WithContext(ctx).Model(&experienceRow{}).Where("id = ?", e.ID).Updates(map[string]any{
 		"supplier_id": nullUUID(e.SupplierID), "guide_user_id": nullUUID(e.GuideUserID),
+		"organisation_id": nullUUID(e.OrganisationID), "kind": kind, "schedule_type": schedule,
+		"annual_month": nullInt(e.AnnualMonth), "annual_day": nullInt(e.AnnualDay),
 		"title": e.Title, "slug": e.Slug, "summary": e.Summary,
 		"description": e.Description, "region": e.Region, "category": e.Category,
 		"duration_minutes": e.DurationMinutes, "price_minor": e.PriceMinor,
@@ -345,6 +397,9 @@ func (r *Repository) ListExperiences(ctx context.Context, f ListFilter) ([]Exper
 	if f.Category != "" {
 		q = q.Where("LOWER(category) = ?", strings.ToLower(f.Category))
 	}
+	if f.Kind != "" {
+		q = q.Where("kind = ?", f.Kind)
+	}
 	if f.MinPrice > 0 {
 		q = q.Where("price_minor >= ?", f.MinPrice)
 	}
@@ -393,6 +448,7 @@ func (r *Repository) ListExperiences(ctx context.Context, f ListFilter) ([]Exper
 type ListFilter struct {
 	Region        string
 	Category      string
+	Kind          string
 	Date          *time.Time
 	MinPrice      int64
 	MaxPrice      int64
@@ -638,6 +694,19 @@ func (r *Repository) InsertPayable(ctx context.Context, tx *gorm.DB, p Payable) 
 func (r *Repository) ListExperiencesByGuide(ctx context.Context, guideUserID string) ([]Experience, error) {
 	var rows []experienceRow
 	err := r.db.WithContext(ctx).Where("guide_user_id = ?", guideUserID).Order("updated_at DESC").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Experience, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, experienceFromRow(row))
+	}
+	return out, nil
+}
+
+func (r *Repository) ListExperiencesByOrganisation(ctx context.Context, organisationID string) ([]Experience, error) {
+	var rows []experienceRow
+	err := r.db.WithContext(ctx).Where("organisation_id = ?", organisationID).Order("updated_at DESC").Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}

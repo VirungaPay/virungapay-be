@@ -42,5 +42,5 @@ func main() {
 	fmt.Println()
 	fmt.Printf("Operator (web password):  %s  /  password1\n", result.OperatorEmail)
 	fmt.Printf("Tourist (mobile email code):  %s  (wallet funded)\n", result.TouristEmail)
-	fmt.Printf("Trips ensured: %d · Experiences touched: %d · New slots: %d\n", result.Trips, result.Experiences, result.Slots)
+	fmt.Printf("Trips ensured: %d · Tours touched: %d · New slots: %d\n", result.Trips, result.Experiences, result.Slots)
 }

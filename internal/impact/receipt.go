@@ -59,7 +59,7 @@ func BuildBookingLines(operatorMinor, feeMinor int64, currency, experienceTitle 
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	title := strings.TrimSpace(experienceTitle)
 	if title == "" {
-		title = "experience operator"
+		title = "tour operator"
 	}
 	return []ReceiptLine{
 		{

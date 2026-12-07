@@ -120,7 +120,7 @@ func maxSizeMessage(purpose string) string {
 	if purpose == PurposeProfile {
 		return "profile pictures must be 2 MB or smaller"
 	}
-	return "experience pictures must be 4 MB or smaller"
+	return "tour pictures must be 4 MB or smaller"
 }
 
 func canUpload(role string) bool {

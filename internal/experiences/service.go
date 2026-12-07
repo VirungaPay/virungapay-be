@@ -37,10 +37,11 @@ type Config struct {
 	SimFXRate    string // PLACEHOLDER USD/UGX for SimulatedFX
 }
 
-// Service is curated experiences booking.
+// Service is curated tours and events booking.
 type Service struct {
 	store    *Repository
 	ledger   company.BookingLedger
+	orgs     OrgResolver
 	fx       FXRateProvider
 	audit    *audit.Writer
 	receipts ReceiptSink
@@ -61,6 +62,11 @@ func NewService(store *Repository, ledger company.BookingLedger, fx FXRateProvid
 		store: store, ledger: ledger, fx: fx, audit: audits, tx: run, cfg: cfg,
 		now: func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// SetOrgResolver attaches organisation membership lookups for business listings.
+func (s *Service) SetOrgResolver(orgs OrgResolver) {
+	s.orgs = orgs
 }
 
 // SetReceiptSink attaches impact receipt generation.
@@ -98,13 +104,13 @@ func (s *Service) ListPublished(ctx context.Context, f ListFilter) (ExperienceLi
 func (s *Service) GetBySlug(ctx context.Context, slug string) (Experience, error) {
 	exp, err := s.store.ExperienceBySlug(ctx, strings.TrimSpace(slug))
 	if errors.Is(err, errNotFound) {
-		return Experience{}, middleware.NotFound("not_found", "experience was not found")
+		return Experience{}, middleware.NotFound("not_found", "tour was not found")
 	}
 	if err != nil {
 		return Experience{}, middleware.Internal("internal_error", "internal server error")
 	}
 	if exp.Status != StatusPublished {
-		return Experience{}, middleware.NotFound("not_found", "experience was not found")
+		return Experience{}, middleware.NotFound("not_found", "tour was not found")
 	}
 	slots, err := s.store.NextSlots(ctx, exp.ID, s.now(), 12)
 	if err != nil {
@@ -121,7 +127,7 @@ func (s *Service) GetBySlug(ctx context.Context, slug string) (Experience, error
 // CreateBooking is POST /v1/bookings (Idempotency-Key required).
 func (s *Service) CreateBooking(ctx context.Context, userID, role, idemKey string, req CreateBookingRequest) (Booking, error) {
 	if role != auth.RoleTourist {
-		return Booking{}, middleware.Forbidden("forbidden", "only a tourist can book an experience")
+		return Booking{}, middleware.Forbidden("forbidden", "only a tourist can book a tour")
 	}
 	idemKey = strings.TrimSpace(idemKey)
 	if idemKey == "" {
@@ -145,16 +151,16 @@ func (s *Service) CreateBooking(ctx context.Context, userID, role, idemKey strin
 
 	exp, err := s.store.ExperienceByID(ctx, req.ExperienceID)
 	if errors.Is(err, errNotFound) {
-		return Booking{}, middleware.NotFound("not_found", "experience was not found")
+		return Booking{}, middleware.NotFound("not_found", "tour was not found")
 	}
 	if err != nil {
 		return Booking{}, middleware.Internal("internal_error", "internal server error")
 	}
 	if exp.Status != StatusPublished {
-		return Booking{}, middleware.Unprocessable("experience_not_bookable", "that experience is not available to book")
+		return Booking{}, middleware.Unprocessable("experience_not_bookable", "that tour is not available to book")
 	}
 	if req.PartySize > exp.MaxPartySize {
-		return Booking{}, middleware.Unprocessable("party_too_large", "party exceeds the maximum size for this experience")
+		return Booking{}, middleware.Unprocessable("party_too_large", "party exceeds the maximum size for this tour")
 	}
 
 	priceTotal := exp.PriceMinor * int64(req.PartySize)
@@ -179,7 +185,7 @@ func (s *Service) CreateBooking(ctx context.Context, userID, role, idemKey strin
 			return lockErr
 		}
 		if slot.ExperienceID != exp.ID {
-			return middleware.Invalid("invalid_request", "slot does not belong to that experience")
+			return middleware.Invalid("invalid_request", "slot does not belong to that tour")
 		}
 		if slot.StartsAt.Before(s.now()) {
 			return middleware.Unprocessable("slot_in_past", "that slot has already started")
@@ -194,7 +200,7 @@ func (s *Service) CreateBooking(ctx context.Context, userID, role, idemKey strin
 		}
 		charged, convErr := money.ConvertMinor(priceTotal, exp.PriceCurrency, walletCurrency, rate)
 		if convErr != nil {
-			return middleware.Unprocessable("fx_unavailable", "could not convert the experience price")
+			return middleware.Unprocessable("fx_unavailable", "could not convert the tour price")
 		}
 		if charged <= 0 {
 			return middleware.Unprocessable("amount_too_small", "converted charge is too small")
@@ -460,9 +466,15 @@ func (s *Service) FulfilBooking(ctx context.Context, actorID, role, id string) (
 		if updErr := s.store.UpdateBooking(ctx, tx, b); updErr != nil {
 			return updErr
 		}
+		payeeUserID := exp.GuideUserID
+		if payeeUserID == "" && exp.OrganisationID != "" && s.orgs != nil {
+			if ownerID, ownErr := s.orgs.OwnerUserID(ctx, exp.OrganisationID); ownErr == nil {
+				payeeUserID = ownerID
+			}
+		}
 		payable := Payable{
 			ID: uuid.NewString(), BookingID: b.ID, SupplierID: exp.SupplierID,
-			PayeeUserID: exp.GuideUserID, AmountMinor: payeeAmount, Currency: b.PriceCurrency,
+			PayeeUserID: payeeUserID, AmountMinor: payeeAmount, Currency: b.PriceCurrency,
 			Status: PayableAccrued, CreatedAt: s.now(), UpdatedAt: s.now(),
 		}
 		if payErr := s.store.InsertPayable(ctx, tx, payable); payErr != nil {
@@ -471,7 +483,7 @@ func (s *Service) FulfilBooking(ctx context.Context, actorID, role, id string) (
 		if s.receipts != nil {
 			recipient := exp.SupplierID
 			if recipient == "" {
-				recipient = exp.GuideUserID
+				recipient = payeeUserID
 			}
 			if emitErr := s.receipts.EmitBookingCompleted(ctx, tx, b.ID, b.UserID, recipient, exp.Title, payeeAmount, commissionPrice, b.PriceCurrency); emitErr != nil {
 				return emitErr
